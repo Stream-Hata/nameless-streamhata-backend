@@ -104,3 +104,19 @@ func TestChatDiagnosticsAreScopedToAuthenticatedAuthor(t *testing.T) {
 		t.Fatalf("chat query does not safely scope logs to authenticated author: %s", gotQuery)
 	}
 }
+
+func TestMusicDiagnosticsAreScopedToAuthenticatedUser(t *testing.T) {
+	var gotQuery string
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query().Get("query")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer loki.Close()
+	service := &Service{http: http.DefaultClient, lokiURL: loki.URL}
+	_ = service.collectDiagnostics(context.Background(), DiagnosticsRequest{
+		Enabled: true, Period: "15m", Sources: []string{"music"},
+	}, `some"user`)
+	if !strings.Contains(gotQuery, `job="streamhata-music"`) || !strings.Contains(gotQuery, `user_login="some\"user"`) {
+		t.Fatalf("music query does not safely scope logs to authenticated user: %s", gotQuery)
+	}
+}

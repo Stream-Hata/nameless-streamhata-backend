@@ -11,11 +11,23 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/p7x-dev/nameless-streamhata-backend/music"
 	"github.com/p7x-dev/nameless-streamhata-backend/netcfg"
 )
 
 type lokiEntry struct {
-	Timestamp string `json:"ts"`
+	Timestamp    string `json:"ts"`
+	EventType    string `json:"event_type,omitempty"`
+	ChannelID    string `json:"channel_id,omitempty"`
+	ChannelLogin string `json:"channel_login,omitempty"`
+	UserID       string `json:"user_id,omitempty"`
+	UserLogin    string `json:"user_login,omitempty"`
+	Action       string `json:"action,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	TrackID      string `json:"track_id,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Job          string `json:"-"`
 	ChatEvent
 }
 
@@ -28,12 +40,14 @@ type lokiPush struct {
 
 // LokiLogger buffers chat events and ships them directly to Loki, bypassing journald.
 type LokiLogger struct {
-	url     string
-	token   string
-	client  *http.Client
-	queue   chan lokiEntry
-	dropped atomic.Uint64
-	failed  atomic.Uint64
+	url          string
+	token        string
+	client       *http.Client
+	queue        chan lokiEntry
+	dropped      atomic.Uint64
+	failed       atomic.Uint64
+	musicDropped atomic.Uint64
+	musicFailed  atomic.Uint64
 }
 
 func NewLokiLogger() *LokiLogger {
@@ -52,7 +66,7 @@ func NewLokiLogger() *LokiLogger {
 }
 
 func (logger *LokiLogger) Observe(event ChatEvent) {
-	entry := lokiEntry{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ChatEvent: event}
+	entry := lokiEntry{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), EventType: "chat", Job: "streamhata-chat", ChatEvent: event}
 	select {
 	case logger.queue <- entry:
 	default:
@@ -62,6 +76,27 @@ func (logger *LokiLogger) Observe(event ChatEvent) {
 
 func (logger *LokiLogger) Metrics() (dropped, failed uint64) {
 	return logger.dropped.Load(), logger.failed.Load()
+}
+
+// ObserveMusic sends structured music events to Loki on the same buffered
+// pipeline while keeping them in a separate, bounded-label stream.
+func (logger *LokiLogger) ObserveMusic(event music.Event) {
+	entry := lokiEntry{
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano), EventType: "music",
+		ChannelID: event.ChannelID, ChannelLogin: event.ChannelLogin,
+		UserID: event.UserID, UserLogin: event.UserLogin, Action: event.Action,
+		Provider: event.Provider, TrackID: event.TrackID, Outcome: event.Outcome,
+		Error: event.Error, Job: "streamhata-music",
+	}
+	select {
+	case logger.queue <- entry:
+	default:
+		logger.musicDropped.Add(1)
+	}
+}
+
+func (logger *LokiLogger) MusicMetrics() (dropped, failed uint64) {
+	return logger.musicDropped.Load(), logger.musicFailed.Load()
 }
 
 func (logger *LokiLogger) run() {
@@ -86,13 +121,26 @@ func (logger *LokiLogger) run() {
 }
 
 func (logger *LokiLogger) push(entries []lokiEntry) {
+	byJob := make(map[string][]lokiEntry)
+	for _, entry := range entries {
+		job := entry.Job
+		if job == "" {
+			job = "streamhata-chat"
+		}
+		byJob[job] = append(byJob[job], entry)
+	}
+	for job, batch := range byJob {
+		logger.pushStream(job, batch)
+	}
+}
+
+func (logger *LokiLogger) pushStream(job string, entries []lokiEntry) {
 	var payload lokiPush
-	stream := map[string]string{"job": "streamhata-chat", "service": "backend", "host": "streamhata-main"}
 	values := make([][2]string, 0, len(entries))
 	for _, entry := range entries {
 		line, err := json.Marshal(entry)
 		if err != nil {
-			logger.failed.Add(1)
+			logger.markFailed(job)
 			continue
 		}
 		timestamp, err := time.Parse(time.RFC3339Nano, entry.Timestamp)
@@ -107,17 +155,17 @@ func (logger *LokiLogger) push(entries []lokiEntry) {
 	payload.Streams = append(payload.Streams, struct {
 		Stream map[string]string `json:"stream"`
 		Values [][2]string       `json:"values"`
-	}{Stream: stream, Values: values})
+	}{Stream: map[string]string{"job": job, "service": "backend", "host": "streamhata-main"}, Values: values})
 	body, err := json.Marshal(payload)
 	if err != nil {
-		logger.failed.Add(1)
+		logger.markFailed(job)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, logger.url, bytes.NewReader(body))
 	if err != nil {
-		logger.failed.Add(1)
+		logger.markFailed(job)
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
@@ -126,11 +174,19 @@ func (logger *LokiLogger) push(entries []lokiEntry) {
 	}
 	response, err := logger.client.Do(request)
 	if err != nil {
-		logger.failed.Add(1)
+		logger.markFailed(job)
 		return
 	}
 	_ = response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		logger.failed.Add(1)
+		logger.markFailed(job)
 	}
+}
+
+func (logger *LokiLogger) markFailed(job string) {
+	if job == "streamhata-music" {
+		logger.musicFailed.Add(1)
+		return
+	}
+	logger.failed.Add(1)
 }

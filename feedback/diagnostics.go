@@ -41,6 +41,7 @@ var diagnosticsSources = []struct {
 	{"postgres", "PostgreSQL", `{host="db-2", unit="postgresql.service"}`},
 	{"openbao", "OpenBao", `{host="db-2", unit="openbao.service"}`},
 	{"chat", "Twitch chat messages (user-filtered)", ``},
+	{"music", "Music integration events (user-filtered)", ``},
 }
 
 var diagnosticsMetrics = []struct {
@@ -60,6 +61,9 @@ var diagnosticsMetrics = []struct {
 	{"Chat translation outcomes", `nsh_chat_translation_total`},
 	{"Chat log events dropped", `nsh_chat_loki_events_dropped_total`},
 	{"Chat Loki push failures", `nsh_chat_loki_push_failures_total`},
+	{"Music integration operations", `nsh_music_operations_total`},
+	{"Music Loki events dropped", `nsh_music_loki_events_dropped_total`},
+	{"Music Loki push failures", `nsh_music_loki_push_failures_total`},
 	{"PostgreSQL up", `pg_up`},
 	{"PostgreSQL connections", `pg_stat_database_numbackends{datname="rgg"}`},
 	{"PostgreSQL size, bytes", `pg_database_size_bytes{datname="rgg"}`},
@@ -144,12 +148,16 @@ func (s *Service) collectDiagnostics(ctx context.Context, request DiagnosticsReq
 			continue
 		}
 		query := source.Query
-		if source.Key == "chat" {
+		if source.Key == "chat" || source.Key == "music" {
 			if author == "" {
-				fmt.Fprintf(&result, "\n## %s\nНужна авторизация Twitch для фильтрации по автору.\n", source.Label)
+				fmt.Fprintf(&result, "\n## %s\nНужна авторизация Twitch для фильтрации по пользователю.\n", source.Label)
 				continue
 			}
-			query = `{host="streamhata-main", job="streamhata-chat"} | json | author_login=` + strconv.Quote(author)
+			if source.Key == "chat" {
+				query = `{host="streamhata-main", job="streamhata-chat"} | json | author_login=` + strconv.Quote(author)
+			} else {
+				query = `{host="streamhata-main", job="streamhata-music"} | json | user_login=` + strconv.Quote(author)
+			}
 		}
 		content, err := s.queryLoki(ctx, query, start, end)
 		if err != nil {

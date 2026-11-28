@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/p7x-dev/nameless-streamhata-backend/netcfg"
 	"github.com/p7x-dev/nameless-streamhata-backend/vaultsecrets"
 )
 
@@ -71,7 +72,7 @@ type Service struct {
 func New(db *sql.DB) *Service {
 	return &Service{
 		db:         db,
-		http:       &http.Client{Timeout: 3 * time.Second},
+		http:       netcfg.NewDirectHTTPClient(3 * time.Second),
 		lokiURL:    envOr("LOKI_URL", "http://10.66.0.2:3100"),
 		promURL:    envOr("PROMETHEUS_URL", "http://10.66.0.2:9090"),
 		grafanaURL: envOr("GRAFANA_URL", "http://10.66.0.2:3000"),
@@ -117,9 +118,9 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 		services = append(services, item)
 	}
 	services = append(services,
-		s.checkHTTP(ctx, "loki", "Loki", strings.TrimRight(s.lokiURL, "/")+"/ready"),
-		s.checkHTTP(ctx, "prometheus", "Prometheus", strings.TrimRight(s.promURL, "/")+"/-/ready"),
-		s.checkHTTP(ctx, "grafana", "Grafana", strings.TrimRight(s.grafanaURL, "/")+"/api/health"),
+		s.checkHTTPWithFallback(ctx, "loki", "Loki", strings.TrimRight(s.lokiURL, "/")+"/ready", "http://10.66.0.2:3100/ready"),
+		s.checkHTTPWithFallback(ctx, "prometheus", "Prometheus", strings.TrimRight(s.promURL, "/")+"/-/ready", "http://10.66.0.2:9090/-/ready"),
+		s.checkHTTPWithFallback(ctx, "grafana", "Grafana", strings.TrimRight(s.grafanaURL, "/")+"/api/health", "http://10.66.0.2:3000/api/health"),
 	)
 
 	for index := range services {
@@ -159,40 +160,52 @@ func (s *Service) uptime(ctx context.Context, key string) *float64 {
 	if query == "" {
 		return nil
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	request, err := http.NewRequestWithContext(checkCtx, http.MethodGet, strings.TrimRight(s.promURL, "/")+"/api/v1/query?query="+url.QueryEscape(query), nil)
-	if err != nil {
-		return nil
+	for _, baseURL := range uniqueEndpoints(strings.TrimRight(s.promURL, "/"), "http://10.66.0.2:9090") {
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		request, err := http.NewRequestWithContext(checkCtx, http.MethodGet, baseURL+"/api/v1/query?query="+url.QueryEscape(query), nil)
+		if err == nil {
+			response, requestErr := s.http.Do(request)
+			if requestErr == nil {
+				var payload struct {
+					Data struct {
+						Result []struct {
+							Value [2]any `json:"value"`
+						} `json:"result"`
+					} `json:"data"`
+				}
+				if response.StatusCode == http.StatusOK && json.NewDecoder(response.Body).Decode(&payload) == nil && len(payload.Data.Result) > 0 {
+					_ = response.Body.Close()
+					cancel()
+					if raw, ok := payload.Data.Result[0].Value[1].(string); ok {
+						if value, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil {
+							return &value
+						}
+					}
+				} else {
+					_ = response.Body.Close()
+				}
+			}
+		}
+		cancel()
 	}
-	response, err := s.http.Do(request)
-	if err != nil {
-		return nil
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil
-	}
-	var payload struct {
-		Data struct {
-			Result []struct {
-				Value [2]any `json:"value"`
-			} `json:"result"`
-		} `json:"data"`
-	}
-	if json.NewDecoder(response.Body).Decode(&payload) != nil || len(payload.Data.Result) == 0 {
-		return nil
-	}
-	raw, ok := payload.Data.Result[0].Value[1].(string)
-	if !ok {
-		return nil
-	}
-	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		return nil
-	}
+	return nil
+}
 
-	return &value
+func uniqueEndpoints(endpoints ...string) []string {
+	seen := make(map[string]struct{}, len(endpoints))
+	result := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+		if endpoint == "" {
+			continue
+		}
+		if _, exists := seen[endpoint]; exists {
+			continue
+		}
+		seen[endpoint] = struct{}{}
+		result = append(result, endpoint)
+	}
+	return result
 }
 
 func firstNonEmpty(values ...string) string {
@@ -224,6 +237,20 @@ func (s *Service) checkDatabase(ctx context.Context) ServiceStatus {
 	}
 
 	return status
+}
+
+func (s *Service) checkHTTPWithFallback(ctx context.Context, key, name, endpoint, fallback string) ServiceStatus {
+	primary := s.checkHTTP(ctx, key, name, endpoint)
+	if primary.State == "operational" || strings.TrimRight(endpoint, "/") == strings.TrimRight(fallback, "/") || fallback == "" {
+		return primary
+	}
+	backup := s.checkHTTP(ctx, key, name, fallback)
+	if backup.State == "operational" {
+		backup.Detail = "доступен по внутреннему резервному адресу; основной адрес недоступен"
+		return backup
+	}
+	primary.Detail = fmt.Sprintf("основной адрес: %s; резервный адрес: %s", primary.Detail, backup.Detail)
+	return primary
 }
 
 func (s *Service) checkHTTP(ctx context.Context, key, name, endpoint string) ServiceStatus {

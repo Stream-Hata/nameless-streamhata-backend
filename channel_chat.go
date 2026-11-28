@@ -160,6 +160,7 @@ func enableMusicTitleQueue(ctx context.Context, history *chat.Service, musicServ
 			login = strings.TrimSpace(message.Author.DisplayName)
 		}
 		if matched {
+			music.RecordEvent(music.Event{ChannelID: runtime.CurrentChannelID(), ChannelLogin: runtime.ChannelLogin(), UserID: message.Author.ID, UserLogin: login, Action: "viewer_request", Provider: track.Kind, TrackID: track.VideoID, Outcome: "success"})
 			acknowledgeMusicQueue(runtime, login, track, position)
 			return true
 		}
@@ -171,6 +172,7 @@ func enableMusicTitleQueue(ctx context.Context, history *chat.Service, musicServ
 		go func() {
 			track, position, err := musicService.SearchAndQueue(ctx, query, addedBy)
 			if err != nil {
+				music.RecordEvent(music.Event{ChannelID: runtime.CurrentChannelID(), ChannelLogin: runtime.ChannelLogin(), UserID: message.Author.ID, UserLogin: login, Action: "viewer_request", Outcome: "failure", Error: err.Error()})
 				log.Printf("[Music] title search failed: %v", err)
 				if login != "" {
 					if sendErr := runtime.Say(fmt.Sprintf("@%s 🎵 не удалось найти эту песню", login)); sendErr != nil {
@@ -179,6 +181,7 @@ func enableMusicTitleQueue(ctx context.Context, history *chat.Service, musicServ
 				}
 				return
 			}
+			music.RecordEvent(music.Event{ChannelID: runtime.CurrentChannelID(), ChannelLogin: runtime.ChannelLogin(), UserID: message.Author.ID, UserLogin: login, Action: "viewer_request", Provider: track.Kind, TrackID: track.VideoID, Outcome: "success"})
 			acknowledgeMusicQueue(runtime, login, track, position)
 		}()
 		return true
@@ -482,6 +485,7 @@ func (chats *channelChats) forUser(user *data_base.User) *connectedChat {
 	channelEmotes := seventv.New()
 	channelSync := syncstate.New()
 	channelMusic := music.NewForChannel(chats.db, channelID)
+	channelMusic.SetChannelLogin(user.Username)
 	enableMusicTitleQueue(chats.ctx, history, channelMusic, runtime)
 	channelPolls := polls.New(runtime)
 	channelAnalytics := analytics.New(runtime)

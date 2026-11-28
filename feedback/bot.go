@@ -619,11 +619,11 @@ func (s *Service) botLogs(ctx context.Context, token, chat string, args []string
 		s.botSend(ctx, token, chat, "Период: 15m, 1h, 6h или 24h")
 		return
 	}
-	sources := []string{"backend", "nginx", "database", "postgres", "openbao"}
+	sources := []string{"backend", "nginx", "database", "postgres", "openbao", "chat", "music"}
 	if len(args) > 1 {
 		source := strings.ToLower(strings.TrimSpace(args[1]))
 		if !diagnosticsSourceAllowed(source) || source == "metrics" {
-			s.botSend(ctx, token, chat, "Источник: backend, nginx, database, postgres или openbao")
+			s.botSend(ctx, token, chat, "Источник: backend, nginx, database, postgres, openbao, chat или music")
 			return
 		}
 		sources = []string{source}

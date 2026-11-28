@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			}
 		})
 	}
-	serve("/rgg-sync/music/search-audio", func(_ *Service, response http.ResponseWriter, request *http.Request) {
+	serve("/rgg-sync/music/search-audio", func(service *Service, response http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
 			http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -40,9 +41,11 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		response.Header().Set("Cache-Control", "no-store")
 		sources, err := media.SearchAudio(request.Context(), request.URL.Query().Get("title"), request.URL.Query().Get("author"), request.URL.Query().Get("exclude"))
 		if err != nil {
+			emitRouteEvent(service, "audio_search", "audio-search", "", "failure", err)
 			writeJSON(response, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
+		emitRouteEvent(service, "audio_search", "audio-search", "", "success", nil)
 		writeJSON(response, http.StatusOK, map[string]any{"sources": sources})
 	})
 
@@ -69,11 +72,13 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			if videoID, ok := ExtractVideoID(body.URL); ok {
 				track, err := service.Add(request.Context(), videoID, body.URL, body.AddedBy)
 				if err != nil {
+					emitRouteEvent(service, "viewer_request", "youtube", videoID, "failure", err)
 					writeJSON(response, http.StatusBadRequest, map[string]string{"error": err.Error()})
 
 					return
 				}
 
+				emitRouteEvent(service, "viewer_request", track.Kind, track.VideoID, "success", nil)
 				writeJSON(response, http.StatusOK, track)
 
 				return
@@ -110,11 +115,17 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 				writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 				return
 			}
+			provider := "youtube"
+			if _, parseErr := parseYandexPlaylistURL(body.URL); parseErr == nil {
+				provider = "yandex"
+			}
 			playlist, err := service.ImportStreamerPlaylist(request.Context(), body.URL)
 			if err != nil {
+				emitRouteEvent(service, "playlist_import", provider, "", "failure", err)
 				writeJSON(response, http.StatusBadGateway, map[string]string{"error": err.Error()})
 				return
 			}
+			emitRouteEvent(service, "playlist_import", provider, "", "success", nil)
 			writeJSON(response, http.StatusOK, playlist)
 		default:
 			http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
@@ -135,9 +146,15 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		}
 		playlist, err := service.AddStreamerTrack(request.Context(), body.URL)
 		if err != nil {
+			emitRouteEvent(service, "playlist_track_add", "unknown", "", "failure", err)
 			writeJSON(response, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		provider := "youtube"
+		if _, parseErr := parseYandexPlaylistURL(body.URL); parseErr == nil {
+			provider = "yandex"
+		}
+		emitRouteEvent(service, "playlist_track_add", provider, "", "success", nil)
 		writeJSON(response, http.StatusOK, playlist)
 	})
 
@@ -154,6 +171,7 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			return
 		}
 		index := service.SetStreamerPlaylistIndex(body.Index)
+		emitRouteEvent(service, "playlist_index", "", strconv.Itoa(index), "success", nil)
 		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "index": index})
 	})
 
@@ -164,9 +182,11 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			return
 		}
 		if !service.RemoveStreamerTrack(videoID) {
+			service.EmitEvent(Event{Action: "playlist_track_remove", TrackID: videoID, Outcome: "not_found"})
 			http.Error(response, "track not found", http.StatusNotFound)
 			return
 		}
+		emitRouteEvent(service, "playlist_track_remove", "", videoID, "success", nil)
 		response.WriteHeader(http.StatusNoContent)
 	})
 
@@ -187,9 +207,11 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			return
 		}
 		if err := service.SetFavoriteByID(strings.TrimSpace(body.VideoID), true); err != nil {
+			service.EmitEvent(Event{Action: "favorite", TrackID: strings.TrimSpace(body.VideoID), Outcome: "not_found", Error: err.Error()})
 			writeJSON(response, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		emitRouteEvent(service, "favorite", "", strings.TrimSpace(body.VideoID), "success", nil)
 		response.WriteHeader(http.StatusNoContent)
 	})
 
@@ -200,9 +222,11 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			return
 		}
 		if err := service.SetFavoriteByID(videoID, false); err != nil {
+			service.EmitEvent(Event{Action: "favorite", TrackID: videoID, Outcome: "not_found", Error: err.Error()})
 			http.Error(response, "track not found", http.StatusNotFound)
 			return
 		}
+		emitRouteEvent(service, "favorite", "", videoID, "success", nil)
 		response.WriteHeader(http.StatusNoContent)
 	})
 
@@ -216,10 +240,12 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		}
 
 		if !service.Delete(videoID) {
+			service.EmitEvent(Event{Action: "viewer_request", TrackID: videoID, Outcome: "not_found"})
 			http.Error(response, "track not found", http.StatusNotFound)
 
 			return
 		}
+		emitRouteEvent(service, "viewer_request", "", videoID, "success", nil)
 
 		response.WriteHeader(http.StatusNoContent)
 	})
@@ -247,7 +273,9 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			return
 		}
 
-		service.SetCurrent(strings.TrimSpace(body.VideoID))
+		videoID := strings.TrimSpace(body.VideoID)
+		service.SetCurrent(videoID)
+		emitRouteEvent(service, "playback", "", videoID, "success", nil)
 		writeJSON(response, http.StatusOK, map[string]any{"ok": true})
 	})
 
@@ -356,4 +384,12 @@ func validVideoID(value string) bool {
 	}
 
 	return true
+}
+
+func emitRouteEvent(service *Service, action, provider, trackID, outcome string, err error) {
+	event := Event{Action: action, Provider: provider, TrackID: trackID, Outcome: outcome}
+	if err != nil {
+		event.Error = err.Error()
+	}
+	service.EmitEvent(event)
 }

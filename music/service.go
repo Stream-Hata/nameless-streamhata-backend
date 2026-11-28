@@ -75,6 +75,7 @@ type Service struct {
 
 	db           *sql.DB
 	channelID    string
+	channelLogin string
 	streamerList StreamerPlaylist
 	favorites    map[string]Track
 	fetcher      Fetcher
@@ -103,6 +104,13 @@ func NewForChannel(db *sql.DB, channelID string) *Service {
 	service.loadFavorites()
 
 	return service
+}
+
+// SetChannelLogin records the Twitch login used for owner-side diagnostics.
+func (s *Service) SetChannelLogin(login string) {
+	s.mu.Lock()
+	s.channelLogin = strings.ToLower(strings.TrimSpace(login))
+	s.mu.Unlock()
 }
 
 func (s *Service) StreamerPlaylist() StreamerPlaylist {
@@ -409,42 +417,39 @@ func (s *Service) Status() string {
 	return fmt.Sprintf("треков: %d", len(s.tracks))
 }
 
-// HandleChatMessage ищет YouTube-ссылку в сообщении и добавляет трек.
+// HandleChatMessage ищет ссылку в сообщении, добавляет её в очередь и
+// сохраняет событие с Twitch-пользователем, отправившим запрос.
 func (s *Service) HandleChatMessage(ctx context.Context, message twitch.TwitchChatMessage) {
 	if !s.Enabled() {
 		return
 	}
-
 	addedBy := message.Author.DisplayName
-
 	if addedBy == "" {
 		addedBy = message.Author.Login
 	}
-
+	userLogin := strings.ToLower(strings.TrimSpace(message.Author.Login))
 	videoID, ok := ExtractVideoID(message.Text)
-
-	if !ok {
-		s.addMediaFromText(message.Text, addedBy)
-
+	if ok {
+		track, err := s.Add(ctx, videoID, "https://www.youtube.com/watch?v="+videoID, addedBy)
+		if err != nil {
+			s.EmitEvent(Event{UserID: message.Author.ID, UserLogin: userLogin, Action: "viewer_request", Provider: "youtube", TrackID: videoID, Outcome: "failure", Error: err.Error()})
+			log.Printf("[Music] failed to add %s: %v", videoID, err)
+			return
+		}
+		s.EmitEvent(Event{UserID: message.Author.ID, UserLogin: userLogin, Action: "viewer_request", Provider: track.Kind, TrackID: track.VideoID, Outcome: "success"})
 		return
 	}
-
-	if _, err := s.Add(ctx, videoID, "https://www.youtube.com/watch?v="+videoID, addedBy); err != nil {
-		log.Printf("[Music] failed to add %s: %v", videoID, err)
-	}
-
-	return
-}
-
-func (s *Service) addMediaFromText(text, addedBy string) {
-	url, kind, ok := ExtractLink(text)
+	url, kind, ok := ExtractLink(message.Text)
 	if !ok || kind == "youtube" {
 		return
 	}
-
-	if _, err := s.AddMedia(url, kind, addedBy); err != nil {
+	track, err := s.AddMedia(url, kind, addedBy)
+	if err != nil {
+		s.EmitEvent(Event{UserID: message.Author.ID, UserLogin: userLogin, Action: "viewer_request", Provider: kind, Outcome: "failure", Error: err.Error()})
 		log.Printf("[Music] failed to add media: %v", err)
+		return
 	}
+	s.EmitEvent(Event{UserID: message.Author.ID, UserLogin: userLogin, Action: "viewer_request", Provider: track.Kind, TrackID: track.VideoID, Outcome: "success"})
 }
 
 func (s *Service) AddMedia(url, kind, addedBy string) (*Track, error) {

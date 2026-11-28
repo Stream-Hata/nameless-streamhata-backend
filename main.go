@@ -155,6 +155,8 @@ func main() {
 	chatService := chat.NewService(500, translator)
 	chatLoki := chat.NewLokiLogger()
 	chatService.SetObserver(chatLoki.Observe)
+	music.SetObserver(chatLoki.ObserveMusic)
+	music.SetObserver(chatLoki.ObserveMusic)
 
 	musicDB, err := data_base.NewConnection(ctx)
 	if err != nil {
@@ -185,6 +187,13 @@ func main() {
 		fmt.Fprintf(response, "nsh_chat_translation_total{result=\"translated\"} %d\nnsh_chat_translation_total{result=\"failed\"} %d\nnsh_chat_translation_total{result=\"unchanged\"} %d\nnsh_chat_translation_total{result=\"skipped\"} %d\n", chatMetrics.Translated, chatMetrics.TranslationFailed, chatMetrics.Unchanged, chatMetrics.Skipped)
 		fmt.Fprintf(response, "# HELP nsh_chat_loki_events_dropped_total Chat log events dropped because the buffer was full.\n# TYPE nsh_chat_loki_events_dropped_total counter\nnsh_chat_loki_events_dropped_total %d\n", lokiDropped)
 		fmt.Fprintf(response, "# HELP nsh_chat_loki_push_failures_total Failed Loki push attempts.\n# TYPE nsh_chat_loki_push_failures_total counter\nnsh_chat_loki_push_failures_total %d\n", lokiFailed)
+		musicDropped, musicFailed := chatLoki.MusicMetrics()
+		fmt.Fprintf(response, "# HELP nsh_music_operations_total Music integration operations by action and result.\n# TYPE nsh_music_operations_total counter\n")
+		for _, sample := range music.Metrics() {
+			fmt.Fprintf(response, "nsh_music_operations_total{action=%q,outcome=%q} %d\n", sample.Action, sample.Outcome, sample.Value)
+		}
+		fmt.Fprintf(response, "# HELP nsh_music_loki_events_dropped_total Music log events dropped because the buffer was full.\n# TYPE nsh_music_loki_events_dropped_total counter\nnsh_music_loki_events_dropped_total %d\n", musicDropped)
+		fmt.Fprintf(response, "# HELP nsh_music_loki_push_failures_total Failed music Loki push attempts.\n# TYPE nsh_music_loki_push_failures_total counter\nnsh_music_loki_push_failures_total %d\n", musicFailed)
 	})
 
 	srv.ServeEndpoint("/health", func(response http.ResponseWriter, request *http.Request) {
@@ -332,6 +341,7 @@ func main() {
 		alertsService,
 		musicDB,
 	)
+	musicService.SetChannelLogin(chatRuntime.ChannelLogin())
 	loadAutoTranslationSetting(musicDB, chatRuntime.CurrentChannelID(), chatService)
 
 	chatService.SetWriter(chatRuntime)
