@@ -761,18 +761,125 @@ func (s *Service) Delete(videoID string) bool {
 	return true
 }
 
+func normalizeMusicArtist(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	for _, suffix := range []string{" - topic", " topic", " - vevo", " vevo", " - official audio", " official audio", " - official video", " official video", " - official", " official"} {
+		value = strings.TrimSuffix(value, suffix)
+	}
+	var normalized strings.Builder
+	for _, character := range value {
+		if unicode.IsLetter(character) || unicode.IsNumber(character) {
+			normalized.WriteRune(character)
+		} else if normalized.Len() > 0 {
+			normalized.WriteByte(' ')
+		}
+	}
+	return strings.Join(strings.Fields(normalized.String()), " ")
+}
+
+func musicNamesMatch(left, right string) bool {
+	leftWords := strings.Fields(left)
+	rightWords := strings.Fields(right)
+	if len(leftWords) == 0 || len(leftWords) != len(rightWords) {
+		return false
+	}
+	used := make([]bool, len(rightWords))
+	for _, word := range leftWords {
+		matched := false
+		for index, candidate := range rightWords {
+			if !used[index] && word == candidate {
+				used[index] = true
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		for index, candidate := range rightWords {
+			if !used[index] && musicWordsOneEditApart(word, candidate) {
+				used[index] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func musicWordsOneEditApart(left, right string) bool {
+	a := []rune(left)
+	b := []rune(right)
+	if absInt(len(a)-len(b)) > 1 || minInt(len(a), len(b)) < 5 {
+		return false
+	}
+	i, j, edits := 0, 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i] == b[j] {
+			i++
+			j++
+			continue
+		}
+		edits++
+		if edits > 1 {
+			return false
+		}
+		switch {
+		case len(a) > len(b):
+			i++
+		case len(b) > len(a):
+			j++
+		default:
+			i++
+			j++
+		}
+	}
+	if i < len(a) || j < len(b) {
+		edits++
+	}
+	return edits == 1
+}
+
+func absInt(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
+
+func minInt(left, right int) int {
+	if left < right {
+		return left
+	}
+	return right
+}
+
 func (s *Service) Stats() Stats {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	authors := make(map[string]struct{})
+	authors := make([]string, 0, len(s.tracks))
 	stats := Stats{TotalTracks: len(s.tracks)}
 
 	for _, track := range s.tracks {
 		stats.TotalDuration += track.DurationSeconds
 
-		if track.Author != "" {
-			authors[track.Author] = struct{}{}
+		author := normalizeMusicArtist(track.Author)
+		if author == "" {
+			continue
+		}
+		known := false
+		for _, existing := range authors {
+			if musicNamesMatch(author, existing) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			authors = append(authors, author)
 		}
 	}
 

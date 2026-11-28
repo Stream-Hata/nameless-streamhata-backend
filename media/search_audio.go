@@ -228,13 +228,47 @@ func audioTitleSimilarity(wanted, candidate map[string]struct{}) float64 {
 		}
 		for candidateToken := range candidate {
 			if len([]rune(token)) >= 5 && len([]rune(candidateToken)) >= 5 &&
-				(strings.Contains(token, candidateToken) || strings.Contains(candidateToken, token)) {
+				(strings.Contains(token, candidateToken) || strings.Contains(candidateToken, token) || audioTokensOneEditApart(token, candidateToken)) {
 				matched++
 				break
 			}
 		}
 	}
 	return float64(matched) / float64(len(wanted))
+}
+
+func audioTokensOneEditApart(left, right string) bool {
+	leftRunes := []rune(left)
+	rightRunes := []rune(right)
+	if len(leftRunes)-len(rightRunes) > 1 || len(rightRunes)-len(leftRunes) > 1 {
+		return false
+	}
+
+	leftIndex, rightIndex, edits := 0, 0, 0
+	for leftIndex < len(leftRunes) && rightIndex < len(rightRunes) {
+		if leftRunes[leftIndex] == rightRunes[rightIndex] {
+			leftIndex++
+			rightIndex++
+			continue
+		}
+		edits++
+		if edits > 1 {
+			return false
+		}
+		switch {
+		case len(leftRunes) > len(rightRunes):
+			leftIndex++
+		case len(rightRunes) > len(leftRunes):
+			rightIndex++
+		default:
+			leftIndex++
+			rightIndex++
+		}
+	}
+	if leftIndex < len(leftRunes) || rightIndex < len(rightRunes) {
+		edits++
+	}
+	return edits == 1
 }
 
 func youtubeIDFromURL(raw string) string {

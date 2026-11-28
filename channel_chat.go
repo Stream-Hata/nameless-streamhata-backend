@@ -169,6 +169,12 @@ func enableMusicTitleQueue(ctx context.Context, history *chat.Service, musicServ
 		if !isMusicRequest {
 			return false
 		}
+		if _, ok := music.ExtractVideoID(query); ok {
+			return true
+		}
+		if _, _, ok := music.ExtractLink(query); ok {
+			return true
+		}
 		go func() {
 			track, position, err := musicService.SearchAndQueue(ctx, query, addedBy)
 			if err != nil {
