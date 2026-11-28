@@ -66,7 +66,7 @@ func NewLokiLogger() *LokiLogger {
 }
 
 func (logger *LokiLogger) Observe(event ChatEvent) {
-	entry := lokiEntry{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), EventType: "chat", Job: "streamhata-chat", ChatEvent: event}
+	entry := lokiEntry{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), EventType: "chat", ChannelID: event.ChannelID, ChannelLogin: event.ChannelLogin, UserID: event.AuthorID, UserLogin: event.AuthorLogin, Outcome: event.Outcome, Job: "streamhata-chat", ChatEvent: event}
 	select {
 	case logger.queue <- entry:
 	default:

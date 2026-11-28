@@ -156,7 +156,6 @@ func main() {
 	chatLoki := chat.NewLokiLogger()
 	chatService.SetObserver(chatLoki.Observe)
 	music.SetObserver(chatLoki.ObserveMusic)
-	music.SetObserver(chatLoki.ObserveMusic)
 
 	musicDB, err := data_base.NewConnection(ctx)
 	if err != nil {
