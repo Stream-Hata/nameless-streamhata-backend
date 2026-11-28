@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/p7x-dev/nameless-streamhata-backend/netcfg"
 )
 
 type lokiEntry struct {
@@ -37,12 +39,12 @@ type LokiLogger struct {
 func NewLokiLogger() *LokiLogger {
 	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("LOKI_URL")), "/")
 	if baseURL == "" {
-		baseURL = "http://127.0.0.1:3100"
+		baseURL = "http://10.66.0.2:3100"
 	}
 	logger := &LokiLogger{
 		url:    baseURL + "/loki/api/v1/push",
 		token:  strings.TrimSpace(os.Getenv("LOKI_BEARER_TOKEN")),
-		client: &http.Client{Timeout: 4 * time.Second},
+		client: netcfg.NewDirectHTTPClient(4 * time.Second),
 		queue:  make(chan lokiEntry, 2048),
 	}
 	go logger.run()
