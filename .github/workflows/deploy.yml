@@ -23,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PRIMARY_HOST: ${{ secrets.STREAMHATA_PRIMARY_HOST || secrets.STREAMHATA_SSH_HOST }}
-      SECONDARY_HOST: ${{ secrets.STREAMHATA_SECONDARY_HOST || secrets.STREAMHATA_SSH_HOST_SECONDARY }}
       SSH_PORT: ${{ secrets.STREAMHATA_SSH_PORT }}
       SSH_USER: root
     steps:
@@ -91,33 +90,3 @@ jobs:
           rm -rf "/tmp/$stage"
           EOF
           ssh -p "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "$SSH_USER@$PRIMARY_HOST" "bash -s" < "$RUNNER_TEMP/deploy-backend-root.sh"
-
-      - name: Deploy secondary
-        if: ${{ env.SECONDARY_HOST != '' }}
-        run: |
-          set -euo pipefail
-          port="${SSH_PORT:-22}"
-          secondary_user=deploy
-          proxy="ssh -p $port -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -W %h:%p $SSH_USER@$PRIMARY_HOST"
-          stage=streamhata-backend-$GITHUB_SHA
-          ssh -p "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" "$secondary_user@$SECONDARY_HOST" "mkdir -p '/tmp/$stage/migrations'"
-          scp -P "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" streamhata-backend "$secondary_user@$SECONDARY_HOST:/tmp/$stage/"
-          scp -P "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" migrations/*.sql "$secondary_user@$SECONDARY_HOST:/tmp/$stage/migrations/"
-          cat > "$RUNNER_TEMP/deploy-backend-secondary.sh" <<EOF
-          set -euo pipefail
-          install -m 755 "/tmp/$stage/streamhata-backend" /opt/streamhata/backend.new
-          install -d /opt/streamhata/migrations
-          install -m 644 /tmp/$stage/migrations/*.sql /opt/streamhata/migrations/
-          sudo -n /usr/bin/systemctl stop streamhata-backend
-          mv -f /opt/streamhata/backend.new /opt/streamhata/backend
-          chmod 755 /opt/streamhata/backend
-          sudo -n /usr/bin/systemctl start streamhata-backend
-          for i in \$(seq 1 30); do
-            if curl -fsS -H "Host: streamhata.rdpctd.dev" http://127.0.0.1:3000/health >/dev/null; then break; fi
-            sleep 1
-          done
-          curl -fsS -H "Host: streamhata.rdpctd.dev" http://127.0.0.1:3000/health
-          rm -f /opt/streamhata/backend.prev*
-          rm -rf "/tmp/$stage"
-          EOF
-          ssh -p "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" "$secondary_user@$SECONDARY_HOST" "bash -s" < "$RUNNER_TEMP/deploy-backend-secondary.sh"
