@@ -25,7 +25,7 @@ jobs:
       PRIMARY_HOST: ${{ secrets.STREAMHATA_PRIMARY_HOST || secrets.STREAMHATA_SSH_HOST }}
       SECONDARY_HOST: ${{ secrets.STREAMHATA_SECONDARY_HOST || secrets.STREAMHATA_SSH_HOST_SECONDARY }}
       SSH_PORT: ${{ secrets.STREAMHATA_SSH_PORT }}
-      SSH_USER: ${{ secrets.STREAMHATA_SSH_USER || 'deploy' }}
+      SSH_USER: deploy
     steps:
       - uses: actions/checkout@v4
 
