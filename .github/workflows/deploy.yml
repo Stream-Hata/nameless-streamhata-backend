@@ -61,7 +61,10 @@ jobs:
           port="${SSH_PORT:-22}"
           scp -P "$port" -i ~/.ssh/deploy streamhata-backend "$SSH_USER@$PRIMARY_HOST:/opt/streamhata/backend.new"
           scp -P "$port" -i ~/.ssh/deploy streamhata-statuspage "$SSH_USER@$PRIMARY_HOST:/opt/streamhata/statuspage.new"
-          scp -P "$port" -i ~/.ssh/deploy migrations/*.sql "$SSH_USER@$PRIMARY_HOST:/opt/streamhata/migrations/"
+          stage=streamhata-migrations-$GITHUB_SHA
+          ssh -p "$port" -i ~/.ssh/deploy "$SSH_USER@$PRIMARY_HOST" "mkdir -p '$stage'"
+          rsync -az -e "ssh -p $port -i ~/.ssh/deploy" migrations/ "$SSH_USER@$PRIMARY_HOST:$stage/"
+          ssh -p "$port" -i ~/.ssh/deploy "$SSH_USER@$PRIMARY_HOST" "cd && sudo -n install -m 644 '$stage'/*.sql /opt/streamhata/migrations/ && rm -rf '$stage'"
           ssh -p "$port" -i ~/.ssh/deploy "$SSH_USER@$PRIMARY_HOST" '
             set -euo pipefail
             sudo -n systemctl stop streamhata-backend
@@ -89,7 +92,10 @@ jobs:
           port="${SSH_PORT:-22}"
           proxy="ssh -p $port -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -W %h:%p $SSH_USER@$PRIMARY_HOST"
           scp -P "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" streamhata-backend "$SSH_USER@$SECONDARY_HOST:/opt/streamhata/backend.new"
-          scp -P "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" migrations/*.sql "$SSH_USER@$SECONDARY_HOST:/opt/streamhata/migrations/"
+          stage=streamhata-migrations-$GITHUB_SHA
+          ssh -p "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" "$SSH_USER@$SECONDARY_HOST" "mkdir -p '$stage'"
+          scp -P "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" migrations/*.sql "$SSH_USER@$SECONDARY_HOST:$stage/"
+          ssh -p "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" "$SSH_USER@$SECONDARY_HOST" "cd && sudo -n install -m 644 '$stage'/*.sql /opt/streamhata/migrations/ && rm -rf '$stage'"
           ssh -p "$port" -i ~/.ssh/deploy -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ProxyCommand="$proxy" "$SSH_USER@$SECONDARY_HOST" '
             set -euo pipefail
             sudo -n systemctl stop streamhata-backend
