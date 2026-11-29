@@ -250,6 +250,26 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		response.WriteHeader(http.StatusNoContent)
 	})
 
+	serve("/rgg-sync/music/source", func(service *Service, response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost {
+			http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			VideoID string `json:"videoId"`
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(response, request.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if !service.ReplaceSource(body.VideoID, body.URL) {
+			writeJSON(response, http.StatusNotFound, map[string]string{"error": "track or source not found"})
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]bool{"ok": true})
+	})
+
 	serve("/rgg-sync/music/current", func(service *Service, response http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodGet {
 			writeJSON(response, http.StatusOK, map[string]any{"track": service.Current()})

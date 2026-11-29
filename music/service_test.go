@@ -162,3 +162,47 @@ func TestWriteCSV(t *testing.T) {
 		t.Fatalf("expected quoted title, got %q", output)
 	}
 }
+
+func TestStreamerPlaylistCanBeCurrentAndRecoverSource(t *testing.T) {
+	service := NewService(nil)
+	service.streamerList = StreamerPlaylist{Tracks: []Track{{
+		VideoID: "AbCdEf12345",
+		URL:     "https://www.youtube.com/watch?v=AbCdEf12345",
+		Title:   "Stream track",
+		Author:  "Artist",
+	}}}
+
+	service.SetCurrent("AbCdEf12345")
+	if current := service.Current(); current == nil || current.VideoID != "AbCdEf12345" {
+		t.Fatalf("streamer playlist track was not accepted as current: %+v", current)
+	}
+
+	workingURL := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	if !service.ReplaceSource("AbCdEf12345", workingURL) {
+		t.Fatal("expected source replacement to succeed for streamer playlist track")
+	}
+	if current := service.Current(); current == nil || current.URL != workingURL {
+		t.Fatalf("current track did not get recovered URL: %+v", current)
+	}
+	if got := service.StreamerPlaylist().Tracks[0].URL; got != workingURL {
+		t.Fatalf("streamer playlist URL = %q, want %q", got, workingURL)
+	}
+}
+
+func TestViewerTrackCanRecoverSource(t *testing.T) {
+	service := NewService(nil)
+	service.tracks["AbCdEf12345"] = &Track{
+		VideoID: "AbCdEf12345",
+		URL:     "https://www.youtube.com/watch?v=AbCdEf12345",
+		Title:   "Viewer track",
+		Author:  "Artist",
+	}
+
+	workingURL := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	if !service.ReplaceSource("AbCdEf12345", workingURL) {
+		t.Fatal("expected source replacement to succeed for viewer track")
+	}
+	if got := service.List()[0].URL; got != workingURL {
+		t.Fatalf("viewer track URL = %q, want %q", got, workingURL)
+	}
+}

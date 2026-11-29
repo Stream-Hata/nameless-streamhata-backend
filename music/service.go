@@ -328,18 +328,19 @@ func (s *Service) IsFavorite(videoID string) bool {
 	return ok
 }
 
-func (s *Service) persistStreamerPlaylist(playlist StreamerPlaylist) {
+func (s *Service) persistStreamerPlaylist(playlist StreamerPlaylist) error {
 	if s.db == nil {
-		return
+		return nil
 	}
 	raw, err := json.Marshal(playlist.Tracks)
 	if err != nil {
-		return
+		return err
 	}
 	_, err = s.db.ExecContext(context.Background(), `INSERT INTO streamer_music_playlist(channel_id,source_url,title,tracks,current_index) VALUES($1,$2,$3,$4,$5) ON CONFLICT(channel_id) DO UPDATE SET source_url=EXCLUDED.source_url,title=EXCLUDED.title,tracks=EXCLUDED.tracks,current_index=EXCLUDED.current_index,updated_at=now()`, s.channelID, playlist.SourceURL, playlist.Title, raw, playlist.CurrentIndex)
 	if err != nil {
 		log.Printf("[Music] streamer playlist persist failed: %v", err)
 	}
+	return err
 }
 
 func (s *Service) loadStreamerPlaylist() {
@@ -512,10 +513,54 @@ func (s *Service) SetCurrent(videoID string) {
 		return
 	}
 
-	if _, ok := s.tracks[videoID]; ok {
+	if s.findTrackLocked(videoID) != nil {
 		s.current = videoID
 		s.persistCurrentLocked()
 	}
+}
+
+func (s *Service) ReplaceSource(videoID, sourceURL string) bool {
+	videoID = strings.TrimSpace(videoID)
+	sourceURL = strings.TrimSpace(sourceURL)
+	if videoID == "" {
+		return false
+	}
+	if replacementID, ok := ExtractVideoID(sourceURL); !ok || replacementID == videoID {
+		return false
+	}
+	s.mu.Lock()
+	updated := false
+	if track := s.tracks[videoID]; track != nil {
+		track.URL = sourceURL
+		track.Links = buildLinks(videoID, sourceURL)
+		updated = true
+	}
+	playlist := s.streamerList
+	playlist.Tracks = append([]Track(nil), s.streamerList.Tracks...)
+	for index := range playlist.Tracks {
+		if playlist.Tracks[index].VideoID == videoID {
+			playlist.Tracks[index].URL = sourceURL
+			playlist.Tracks[index].Links = buildLinks(videoID, sourceURL)
+			s.streamerList.Tracks[index] = playlist.Tracks[index]
+			updated = true
+		}
+	}
+	s.mu.Unlock()
+	if !updated {
+		return false
+	}
+	if s.db != nil {
+		if _, err := s.db.ExecContext(context.Background(), `UPDATE track SET url=$1 WHERE video_id=$2`, sourceURL, videoID); err != nil {
+			log.Printf("[Music] recovered track source persist failed: %v", err)
+			return false
+		}
+	}
+	if len(playlist.Tracks) > 0 {
+		if err := s.persistStreamerPlaylist(playlist); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) currentKey() string {
@@ -540,9 +585,21 @@ func (s *Service) loadCurrent() {
 		videoID = strings.Trim(string(raw), "\"")
 	}
 
-	if _, ok := s.tracks[videoID]; ok {
+	if s.findTrackLocked(videoID) != nil {
 		s.current = videoID
 	}
+}
+
+func (s *Service) findTrackLocked(videoID string) *Track {
+	if track := s.tracks[videoID]; track != nil {
+		return track
+	}
+	for index := range s.streamerList.Tracks {
+		if s.streamerList.Tracks[index].VideoID == videoID {
+			return &s.streamerList.Tracks[index]
+		}
+	}
+	return nil
 }
 
 func (s *Service) persistCurrentLocked() {
@@ -567,8 +624,8 @@ func (s *Service) Current() *Track {
 		return nil
 	}
 
-	track, ok := s.tracks[s.current]
-	if !ok {
+	track := s.findTrackLocked(s.current)
+	if track == nil {
 		return nil
 	}
 
