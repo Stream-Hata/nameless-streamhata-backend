@@ -42,6 +42,8 @@ var catalog = []Feature{
 	{ID: "tui-editor-plugins"},
 	{ID: "android-tui-editor"},
 	{ID: "webgl-3d"},
+	{ID: "faq-documentation"},
+	{ID: "obs-preview"},
 }
 
 var defaultUnstable = []string{
@@ -53,6 +55,8 @@ var defaultUnstable = []string{
 	"tui-editor-plugins",
 	"android-tui-editor",
 	"webgl-3d",
+	"faq-documentation",
+	"obs-preview",
 }
 
 func New(db *sql.DB, accessService *access.Service) *Service {
