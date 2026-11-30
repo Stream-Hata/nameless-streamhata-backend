@@ -293,7 +293,7 @@ func (d *DonationAlerts) Start(ctx context.Context, sink Sink) error {
 		return errors.New("donationalerts: no access token")
 	}
 
-	profile, err := d.fetchUser(ctx)
+	profile, err := d.fetchUserWithRefresh(ctx)
 	if err != nil {
 		d.setState("error", err.Error())
 
@@ -354,6 +354,40 @@ func (d *DonationAlerts) Stop() error {
 	return nil
 }
 
+type donationAlertsAPIError struct {
+	endpoint   string
+	statusCode int
+}
+
+func (e *donationAlertsAPIError) Error() string {
+	return fmt.Sprintf("donationalerts: %s endpoint returned %d", e.endpoint, e.statusCode)
+}
+
+func isAuthorizationFailure(err error) bool {
+	var apiError *donationAlertsAPIError
+	return errors.As(err, &apiError) && (apiError.statusCode == http.StatusUnauthorized || apiError.statusCode == http.StatusForbidden)
+}
+
+func (d *DonationAlerts) fetchUserWithRefresh(ctx context.Context) (*donationAlertsUser, error) {
+	profile, err := d.fetchUser(ctx)
+	if err == nil || !isAuthorizationFailure(err) {
+		return profile, err
+	}
+
+	d.mu.Lock()
+	hasRefreshToken := d.tokens.RefreshToken != ""
+	d.mu.Unlock()
+	if !hasRefreshToken {
+		return nil, err
+	}
+
+	if err := d.refreshTokens(ctx); err != nil {
+		return nil, fmt.Errorf("donationalerts: refreshing rejected access token: %w", err)
+	}
+
+	return d.fetchUser(ctx)
+}
+
 func (d *DonationAlerts) fetchUser(ctx context.Context) (*donationAlertsUser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, donationAlertsAPI+"/user/oauth", nil)
 	if err != nil {
@@ -376,7 +410,7 @@ func (d *DonationAlerts) fetchUser(ctx context.Context) (*donationAlertsUser, er
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("donationalerts: user endpoint returned %d", resp.StatusCode)
+		return nil, &donationAlertsAPIError{endpoint: "user", statusCode: resp.StatusCode}
 	}
 
 	var user donationAlertsUser
