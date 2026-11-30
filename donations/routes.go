@@ -90,7 +90,7 @@ func serveOAuth(srv Deps, service *Service) {
 			return
 		}
 
-		state, authURL, err := da.BeginAuth()
+		state, authURL, err := da.BeginAuthForHost(request.Host)
 		if err != nil {
 			http.Error(response, err.Error(), http.StatusInternalServerError)
 

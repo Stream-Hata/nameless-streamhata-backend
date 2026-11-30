@@ -833,12 +833,23 @@ func registerDonations(srv server.Server, ctx context.Context, db *sql.DB) *dona
 		refreshToken = storedRefresh
 	}
 
+	globalClientID := strings.TrimSpace(os.Getenv("DONATIONALERTS_GLOBAL_CLIENT_ID"))
+	if globalClientID == "" {
+		globalClientID = strings.TrimSpace(os.Getenv("DONATIONALERTS_CLIENT_ID_GLOBAL"))
+	}
+	ruClientID := strings.TrimSpace(os.Getenv("DONATIONALERTS_RU_CLIENT_ID"))
+	if ruClientID == "" {
+		ruClientID = strings.TrimSpace(os.Getenv("DONATIONALERTS_CLIENT_ID_RU"))
+	}
+
 	service.Register(donations.NewDonationAlerts(donations.DonationAlertsConfig{
-		ClientID:     os.Getenv("DONATIONALERTS_CLIENT_ID"),
-		ClientSecret: os.Getenv("DONATIONALERTS_CLIENT_SECRET"),
-		RedirectURI:  daRedirect,
-		AccessToken:  daToken,
-		RefreshToken: refreshToken,
+		ClientID:       os.Getenv("DONATIONALERTS_CLIENT_ID"),
+		GlobalClientID: globalClientID,
+		RUClientID:     ruClientID,
+		ClientSecret:   os.Getenv("DONATIONALERTS_CLIENT_SECRET"),
+		RedirectURI:    daRedirect,
+		AccessToken:    daToken,
+		RefreshToken:   refreshToken,
 		OnTokens: func(access, refresh string) {
 			donations.SaveDonationAlertsTokens(db, access, refresh)
 		},

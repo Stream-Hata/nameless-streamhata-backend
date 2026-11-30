@@ -29,9 +29,11 @@ const (
 
 // DonationAlertsConfig — параметры OAuth-приложения DonationAlerts.
 type DonationAlertsConfig struct {
-	ClientID     string
-	ClientSecret string
-	RedirectURI  string
+	ClientID       string
+	GlobalClientID string
+	RUClientID     string
+	ClientSecret   string
+	RedirectURI    string
 
 	AccessToken  string
 	RefreshToken string
@@ -72,14 +74,20 @@ type DonationAlerts struct {
 	conn    *websocket.Conn
 	cancel  context.CancelFunc
 	running bool
-	pending map[string]time.Time
+	pending map[string]pendingAuthorization
+}
+
+type pendingAuthorization struct {
+	issuedAt    time.Time
+	clientID    string
+	redirectURI string
 }
 
 func NewDonationAlerts(cfg DonationAlertsConfig) *DonationAlerts {
 	provider := &DonationAlerts{
 		cfg:     cfg,
 		http:    netcfg.NewHTTPClient(20 * time.Second),
-		pending: make(map[string]time.Time),
+		pending: make(map[string]pendingAuthorization),
 	}
 
 	provider.tokens.AccessToken = cfg.AccessToken
@@ -113,9 +121,13 @@ func (d *DonationAlerts) setState(state, detail string) {
 
 // AuthURL собирает ссылку авторизации DonationAlerts.
 func (d *DonationAlerts) AuthURL(state string) string {
+	return d.authURL(state, d.cfg.ClientID, d.cfg.RedirectURI)
+}
+
+func (d *DonationAlerts) authURL(state, clientID, redirectURI string) string {
 	params := url.Values{}
-	params.Set("client_id", d.cfg.ClientID)
-	params.Set("redirect_uri", d.cfg.RedirectURI)
+	params.Set("client_id", clientID)
+	params.Set("redirect_uri", redirectURI)
 	params.Set("response_type", "code")
 	params.Set("scope", donationAlertsScope)
 	params.Set("state", state)
@@ -123,9 +135,15 @@ func (d *DonationAlerts) AuthURL(state string) string {
 	return donationAlertsOAuth + "/authorize?" + params.Encode()
 }
 
-// BeginAuth создаёт state и возвращает ссылку авторизации.
+// BeginAuth создаёт state и возвращает ссылку авторизации с настройками региона по умолчанию.
 func (d *DonationAlerts) BeginAuth() (string, string, error) {
-	if d.cfg.ClientID == "" || d.cfg.ClientSecret == "" {
+	return d.BeginAuthForHost("")
+}
+
+// BeginAuthForHost выбирает ID приложения и callback для публичного домена запроса.
+func (d *DonationAlerts) BeginAuthForHost(host string) (string, string, error) {
+	clientID, redirectURI := d.authOptionsForHost(host)
+	if clientID == "" || d.cfg.ClientSecret == "" {
 		return "", "", errors.New("DonationAlerts не настроен: добавьте DONATIONALERTS_CLIENT_ID и DONATIONALERTS_CLIENT_SECRET в .env")
 	}
 
@@ -136,16 +154,60 @@ func (d *DonationAlerts) BeginAuth() (string, string, error) {
 
 	d.mu.Lock()
 	d.pruneStatesLocked()
-	d.pending[state] = time.Now()
+	d.pending[state] = pendingAuthorization{
+		issuedAt:    time.Now(),
+		clientID:    clientID,
+		redirectURI: redirectURI,
+	}
 	d.mu.Unlock()
 
-	return state, d.AuthURL(state), nil
+	return state, d.authURL(state, clientID, redirectURI), nil
+}
+
+func (d *DonationAlerts) authOptionsForHost(host string) (string, string) {
+	clientID := d.cfg.ClientID
+	redirectURI := d.cfg.RedirectURI
+
+	switch normalizeHost(host) {
+	case "ru.api.streamhata.rdpctd.dev", "ru.streamhata.rdpctd.dev":
+		if d.cfg.RUClientID != "" {
+			clientID = d.cfg.RUClientID
+		}
+		redirectURI = redirectHost(d.cfg.RedirectURI, "ru.streamhata.rdpctd.dev")
+	case "api.streamhata.rdpctd.dev", "streamhata.rdpctd.dev":
+		if d.cfg.GlobalClientID != "" {
+			clientID = d.cfg.GlobalClientID
+		}
+		redirectURI = redirectHost(d.cfg.RedirectURI, "streamhata.rdpctd.dev")
+	}
+
+	return clientID, redirectURI
+}
+
+func normalizeHost(host string) string {
+	host = strings.TrimSpace(strings.ToLower(host))
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+
+	return strings.TrimSuffix(host, ".")
+}
+
+func redirectHost(redirectURI, host string) string {
+	parsed, err := url.Parse(redirectURI)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "https://" + host + "/rgg-sync/donations/donationalerts/callback"
+	}
+
+	parsed.Host = host
+
+	return parsed.String()
 }
 
 // CompleteAuth проверяет state и обменивает code на токены.
 func (d *DonationAlerts) CompleteAuth(ctx context.Context, state, code string) error {
 	d.mu.Lock()
-	issuedAt, ok := d.pending[state]
+	pending, ok := d.pending[state]
 
 	if ok {
 		delete(d.pending, state)
@@ -158,16 +220,16 @@ func (d *DonationAlerts) CompleteAuth(ctx context.Context, state, code string) e
 		return errors.New("donationalerts: unknown or expired state")
 	}
 
-	if time.Since(issuedAt) > 10*time.Minute {
+	if time.Since(pending.issuedAt) > 10*time.Minute {
 		return errors.New("donationalerts: state expired")
 	}
 
-	return d.ExchangeCode(ctx, code)
+	return d.exchangeCode(ctx, code, pending.clientID, pending.redirectURI)
 }
 
 func (d *DonationAlerts) pruneStatesLocked() {
-	for state, issuedAt := range d.pending {
-		if time.Since(issuedAt) > 10*time.Minute {
+	for state, pending := range d.pending {
+		if time.Since(pending.issuedAt) > 10*time.Minute {
 			delete(d.pending, state)
 		}
 	}
@@ -186,11 +248,15 @@ func GenerateState() (string, error) {
 
 // ExchangeCode обменивает authorization code на токены.
 func (d *DonationAlerts) ExchangeCode(ctx context.Context, code string) error {
+	return d.exchangeCode(ctx, code, d.cfg.ClientID, d.cfg.RedirectURI)
+}
+
+func (d *DonationAlerts) exchangeCode(ctx context.Context, code, clientID, redirectURI string) error {
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
-	form.Set("client_id", d.cfg.ClientID)
+	form.Set("client_id", clientID)
 	form.Set("client_secret", d.cfg.ClientSecret)
-	form.Set("redirect_uri", d.cfg.RedirectURI)
+	form.Set("redirect_uri", redirectURI)
 	form.Set("code", code)
 
 	return d.requestTokens(ctx, form)
