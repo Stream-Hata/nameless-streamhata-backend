@@ -7,8 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -37,8 +41,9 @@ type Options struct {
 
 // Client слушает channel.chat.message и переподключается при обрыве.
 type Client struct {
-	options Options
-	http    *http.Client
+	options    Options
+	http       *http.Client
+	dispatchMu sync.Mutex
 }
 
 func New(options Options) *Client {
@@ -49,15 +54,39 @@ func New(options Options) *Client {
 }
 
 func (c *Client) Connect(ctx context.Context) {
-	for ctx.Err() == nil {
-		err := c.session(ctx)
+	groups := subscriptionGroups(subscriptionSpecs)
+	var wg sync.WaitGroup
 
+	for index, specs := range groups {
+		wg.Add(1)
+		go func(index int, specs []subscriptionSpec) {
+			defer wg.Done()
+
+			if delay := time.Duration(index) * 2 * time.Second; delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+
+			c.connectGroup(ctx, index+1, len(groups), specs)
+		}(index, specs)
+	}
+
+	wg.Wait()
+}
+
+func (c *Client) connectGroup(ctx context.Context, group, groupCount int, specs []subscriptionSpec) {
+	for ctx.Err() == nil {
+		err := c.session(ctx, specs)
 		if ctx.Err() != nil {
 			return
 		}
-
 		if err != nil {
-			log.Printf("[Twitch EventSub] %v", err)
+			log.Printf("[Twitch EventSub] socket group %d/%d: %v", group, groupCount, err)
 		}
 
 		select {
@@ -68,7 +97,7 @@ func (c *Client) Connect(ctx context.Context) {
 	}
 }
 
-func (c *Client) session(ctx context.Context) error {
+func (c *Client) session(ctx context.Context, specs []subscriptionSpec) error {
 	dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second, Proxy: netcfg.ProxyFunc()}
 
 	conn, _, err := dialer.DialContext(ctx, eventsubURL, nil)
@@ -106,27 +135,37 @@ func (c *Client) session(ctx context.Context) error {
 				continue
 			}
 
-			for _, spec := range subscriptionSpecs {
-				if err := c.subscribe(ctx, sessionID, spec); err != nil {
+			accepted := 0
+			for _, spec := range specs {
+				if err := c.subscribeWithRetry(ctx, sessionID, spec); err != nil {
 					log.Printf("[Twitch EventSub] %s subscribe failed: %v", spec.Type, err)
+					continue
 				}
+				accepted++
 			}
 
 			subscribed = true
-
-			log.Printf("[Twitch EventSub] subscribed for #%s", c.options.Broadcaster.Login)
+			log.Printf("[Twitch EventSub] subscriptions %d/%d accepted for #%s", accepted, len(specs), c.options.Broadcaster.Login)
 		case "session_reconnect":
 			// Простейший путь: закрываем соединение и переподключаемся к основному URL.
 			return errors.New("session_reconnect received")
 		case "notification":
-			if c.options.OnMessage == nil {
-				continue
-			}
-
-			if chatMessage, ok := mapNotification(message.Payload.Event, c.options.Broadcaster); ok {
-				c.options.OnMessage(chatMessage)
-			}
+			c.dispatchNotification(message)
 		}
+	}
+}
+
+func (c *Client) dispatchNotification(message envelope) {
+	c.dispatchMu.Lock()
+	defer c.dispatchMu.Unlock()
+
+	if c.options.OnMessage != nil {
+		if chatMessage, ok := mapNotification(message.Payload.Event, c.options.Broadcaster); ok {
+			c.options.OnMessage(chatMessage)
+		}
+	}
+	if c.options.OnNotification != nil {
+		c.options.OnNotification(message.Payload.Subscription.Type, message.Payload.Event)
 	}
 }
 
@@ -162,6 +201,22 @@ var subscriptionSpecs = []subscriptionSpec{
 	{Type: "stream.offline", Version: "1"},
 }
 
+// Twitch caps each WebSocket connection at max_total_cost=10. The current
+// subscription types cost at most one each, so groups of eight leave headroom.
+const subscriptionGroupSize = 8
+
+func subscriptionGroups(specs []subscriptionSpec) [][]subscriptionSpec {
+	groups := make([][]subscriptionSpec, 0, (len(specs)+subscriptionGroupSize-1)/subscriptionGroupSize)
+	for start := 0; start < len(specs); start += subscriptionGroupSize {
+		end := start + subscriptionGroupSize
+		if end > len(specs) {
+			end = len(specs)
+		}
+		groups = append(groups, append([]subscriptionSpec(nil), specs[start:end]...))
+	}
+	return groups
+}
+
 func (c *Client) conditionFor(subscriptionType string) map[string]string {
 	broadcasterID := c.options.Broadcaster.ID
 
@@ -183,6 +238,70 @@ func (c *Client) conditionFor(subscriptionType string) map[string]string {
 	default:
 		return map[string]string{
 			"broadcaster_user_id": broadcasterID,
+		}
+	}
+}
+
+type subscriptionFailure struct {
+	statusCode int
+	message    string
+	retryAfter time.Duration
+}
+
+func (e *subscriptionFailure) Error() string {
+	message := e.message
+	if message == "" {
+		message = "empty error response"
+	}
+	if e.retryAfter > 0 {
+		return fmt.Sprintf("subscribe failed: %d: %s (retry-after %s)", e.statusCode, message, e.retryAfter)
+	}
+	return fmt.Sprintf("subscribe failed: %d: %s", e.statusCode, message)
+}
+
+func retryDelay(headers http.Header, now time.Time) time.Duration {
+	var delay time.Duration
+	if value := strings.TrimSpace(headers.Get("Retry-After")); value != "" {
+		if seconds, err := strconv.Atoi(value); err == nil {
+			delay = time.Duration(seconds) * time.Second
+		} else if retryAt, err := http.ParseTime(value); err == nil {
+			delay = retryAt.Sub(now)
+		}
+	}
+	if delay <= 0 {
+		if value := strings.TrimSpace(headers.Get("Ratelimit-Reset")); value != "" {
+			if resetAt, err := strconv.ParseInt(value, 10, 64); err == nil {
+				delay = time.Unix(resetAt, 0).Sub(now)
+			}
+		}
+	}
+	if delay <= 0 {
+		delay = 2 * time.Second
+	}
+	if delay > time.Minute {
+		delay = time.Minute
+	}
+	return delay
+}
+
+func (c *Client) subscribeWithRetry(ctx context.Context, sessionID string, spec subscriptionSpec) error {
+	for attempt := 0; ; attempt++ {
+		err := c.subscribe(ctx, sessionID, spec)
+		if err == nil {
+			return nil
+		}
+
+		var failure *subscriptionFailure
+		if !errors.As(err, &failure) || failure.statusCode != http.StatusTooManyRequests || attempt >= 1 {
+			return err
+		}
+
+		timer := time.NewTimer(failure.retryAfter)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
 		}
 	}
 }
@@ -220,7 +339,20 @@ func (c *Client) subscribe(ctx context.Context, sessionID string, spec subscript
 	}()
 
 	if response.StatusCode != http.StatusAccepted && response.StatusCode != http.StatusOK {
-		return fmt.Errorf("subscribe failed: %d", response.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
+		message := strings.Join(strings.Fields(string(body)), " ")
+		if len(message) > 400 {
+			message = message[:400]
+		}
+		retryAfter := time.Duration(0)
+		if response.StatusCode == http.StatusTooManyRequests {
+			retryAfter = retryDelay(response.Header, time.Now())
+		}
+		return &subscriptionFailure{
+			statusCode: response.StatusCode,
+			message:    message,
+			retryAfter: retryAfter,
+		}
 	}
 
 	return nil

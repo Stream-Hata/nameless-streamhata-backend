@@ -2,10 +2,53 @@ package eventsub
 
 import (
 	"encoding/json"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/p7x-dev/nameless-streamhata-backend/twitch"
 )
+
+func TestSubscriptionGroupsStayWithinWebSocketCostBudget(t *testing.T) {
+	groups := subscriptionGroups(subscriptionSpecs)
+	if len(groups) != 3 {
+		t.Fatalf("expected 3 WebSocket groups for %d subscriptions, got %d", len(subscriptionSpecs), len(groups))
+	}
+
+	seen := make(map[string]bool, len(subscriptionSpecs))
+	count := 0
+	for index, group := range groups {
+		if len(group) > subscriptionGroupSize {
+			t.Fatalf("group %d has %d subscriptions, limit is %d", index, len(group), subscriptionGroupSize)
+		}
+		for _, spec := range group {
+			if seen[spec.Type] {
+				t.Fatalf("subscription %q appears in multiple groups", spec.Type)
+			}
+			seen[spec.Type] = true
+			count++
+		}
+	}
+	if count != len(subscriptionSpecs) {
+		t.Fatalf("grouped %d of %d subscriptions", count, len(subscriptionSpecs))
+	}
+}
+
+func TestRetryDelayUsesRetryAfter(t *testing.T) {
+	now := time.Unix(1000, 0)
+	headers := http.Header{"Retry-After": []string{"5"}}
+	if got := retryDelay(headers, now); got != 5*time.Second {
+		t.Fatalf("retryDelay() = %s, want 5s", got)
+	}
+}
+
+func TestRetryDelayUsesTwitchRateLimitReset(t *testing.T) {
+	now := time.Unix(1000, 0)
+	headers := http.Header{"Ratelimit-Reset": []string{"1007"}}
+	if got := retryDelay(headers, now); got != 7*time.Second {
+		t.Fatalf("retryDelay() = %s, want 7s", got)
+	}
+}
 
 func TestMapNotification(t *testing.T) {
 	raw := json.RawMessage(`{
