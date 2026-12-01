@@ -334,23 +334,48 @@ func (chats *channelChats) channelForWidgetToken(ctx context.Context, token stri
 	hash := sha256.Sum256([]byte(token))
 	var channelID int64
 	err := chats.db.QueryRowContext(ctx,
-		`SELECT channel_id FROM widget_access_tokens WHERE token_hash = $1`, hash[:],
+		`SELECT channel_id FROM widget_access_tokens WHERE token_hash = $1 OR legacy_token_hash = $1`, hash[:],
 	).Scan(&channelID)
 	return channelID, err
 }
 
 func (chats *channelChats) issueWidgetToken(ctx context.Context, channelID int64) (string, error) {
+	var encrypted string
+	err := chats.db.QueryRowContext(ctx, `
+		SELECT token_ciphertext FROM widget_access_tokens WHERE channel_id = $1`, channelID).Scan(&encrypted)
+	if err == nil && encrypted != "" {
+		return data_base.DecryptSecret(encrypted)
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(secret)
 	hash := sha256.Sum256([]byte(token))
-	_, err := chats.db.ExecContext(ctx, `
-		INSERT INTO widget_access_tokens (channel_id, token_hash)
-		VALUES ($1, $2)
+	encrypted, err = data_base.EncryptSecret(token)
+	if err != nil {
+		return "", err
+	}
+	err = chats.db.QueryRowContext(ctx, `
+		INSERT INTO widget_access_tokens (channel_id, token_hash, token_ciphertext)
+		VALUES ($1, $2, $3)
 		ON CONFLICT (channel_id) DO UPDATE
-		SET token_hash = EXCLUDED.token_hash, created_at = now()`, channelID, hash[:])
+		SET legacy_token_hash = widget_access_tokens.token_hash, token_hash = EXCLUDED.token_hash,
+		    token_ciphertext = EXCLUDED.token_ciphertext, created_at = now()
+		WHERE widget_access_tokens.token_ciphertext IS NULL
+		RETURNING token_ciphertext`, channelID, hash[:], encrypted).Scan(&encrypted)
+	if err == sql.ErrNoRows {
+		// Another request created the token concurrently; return that stable token.
+		if err := chats.db.QueryRowContext(ctx, `
+			SELECT token_ciphertext FROM widget_access_tokens WHERE channel_id = $1`, channelID).Scan(&encrypted); err != nil {
+			return "", err
+		}
+		return data_base.DecryptSecret(encrypted)
+	}
 	if err != nil {
 		return "", err
 	}

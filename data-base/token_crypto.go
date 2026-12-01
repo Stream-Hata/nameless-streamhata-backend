@@ -61,6 +61,16 @@ func encryptToken(value string) (string, error) {
 	return tokenCipherPrefix + base64.RawStdEncoding.EncodeToString(sealed), nil
 }
 
+// EncryptSecret protects arbitrary application secrets with the configured at-rest key.
+func EncryptSecret(value string) (string, error) {
+	return encryptToken(value)
+}
+
+// DecryptSecret restores a secret encrypted by EncryptSecret.
+func DecryptSecret(value string) (string, error) {
+	return decryptToken(value)
+}
+
 func decryptToken(value string) (string, error) {
 	if value == "" || !strings.HasPrefix(value, tokenCipherPrefix) {
 		return value, nil
