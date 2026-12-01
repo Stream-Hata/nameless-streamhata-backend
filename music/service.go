@@ -66,12 +66,20 @@ type StreamerPlaylist struct {
 	CurrentIndex int     `json:"currentIndex"`
 }
 
+type PlaybackControl struct {
+	Revision uint64 `json:"revision"`
+	Action   string `json:"action"`
+}
+
 // Service — трек-лист стрима: парсит ссылки из чата, хранит и экспортирует.
 type Service struct {
-	mu      sync.RWMutex
-	tracks  map[string]*Track
-	current string
-	enabled bool
+	mu              sync.RWMutex
+	tracks          map[string]*Track
+	current         string
+	controlRevision uint64
+	controlAction   string
+	controlCommands []PlaybackControl
+	enabled         bool
 
 	db           *sql.DB
 	channelID    string
@@ -632,6 +640,42 @@ func (s *Service) Current() *Track {
 	snapshot := *track
 
 	return &snapshot
+}
+
+// SetPlaybackCommand publishes a one-shot command for the now-playing overlay.
+func (s *Service) SetPlaybackCommand(action string) (uint64, bool) {
+	if action != "toggle" && action != "next" {
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.controlRevision++
+	s.controlAction = action
+	s.controlCommands = append(s.controlCommands, PlaybackControl{Revision: s.controlRevision, Action: action})
+	if len(s.controlCommands) > 64 {
+		s.controlCommands = append([]PlaybackControl(nil), s.controlCommands[len(s.controlCommands)-64:]...)
+	}
+	return s.controlRevision, true
+}
+
+// PlaybackCommand returns the latest command revision for overlay polling.
+func (s *Service) PlaybackCommand() (uint64, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.controlRevision, s.controlAction
+}
+
+// PlaybackCommands returns commands newer than afterRevision for overlay clients.
+func (s *Service) PlaybackCommands(afterRevision uint64) []PlaybackControl {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	commands := make([]PlaybackControl, 0, len(s.controlCommands))
+	for _, command := range s.controlCommands {
+		if command.Revision > afterRevision {
+			commands = append(commands, command)
+		}
+	}
+	return commands
 }
 
 // Add получает метаданные трека и сохраняет его в список (upsert по videoId).

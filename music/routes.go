@@ -257,7 +257,7 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		}
 		var body struct {
 			VideoID string `json:"videoId"`
-			URL string `json:"url"`
+			URL     string `json:"url"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(response, request.Body, 4096)).Decode(&body); err != nil {
 			writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid json"})
@@ -272,7 +272,20 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 
 	serve("/rgg-sync/music/current", func(service *Service, response http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodGet {
-			writeJSON(response, http.StatusOK, map[string]any{"track": service.Current()})
+			response.Header().Set("Cache-Control", "no-store")
+			revision, action := service.PlaybackCommand()
+			commands := []PlaybackControl{}
+			if rawAfter := request.URL.Query().Get("after"); rawAfter != "" {
+				after, err := strconv.ParseUint(rawAfter, 10, 64)
+				if err != nil {
+					writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid command revision"})
+					return
+				}
+				commands = service.PlaybackCommands(after)
+			}
+			writeJSON(response, http.StatusOK, map[string]any{
+				"track": service.Current(), "commandRevision": revision, "commandAction": action, "commands": commands,
+			})
 
 			return
 		}
@@ -297,6 +310,27 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		service.SetCurrent(videoID)
 		emitRouteEvent(service, "playback", "", videoID, "success", nil)
 		writeJSON(response, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	serve("/rgg-sync/music/control", func(service *Service, response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost {
+			http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Action string `json:"action"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(response, request.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		revision, ok := service.SetPlaybackCommand(strings.TrimSpace(body.Action))
+		if !ok {
+			writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid music control action"})
+			return
+		}
+		emitRouteEvent(service, "playback_control", body.Action, "", "success", nil)
+		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "commandRevision": revision})
 	})
 
 	serve("/rgg-sync/music/thumbnail", func(service *Service, response http.ResponseWriter, request *http.Request) {
