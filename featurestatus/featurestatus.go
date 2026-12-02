@@ -66,7 +66,6 @@ var catalog = []Feature{
 	{ID: "steam-auth"},
 	{ID: "music-playback-controls"},
 	{ID: "music-hotkeys"},
-	{ID: "page-guides"},
 	{ID: "webgl-custom-backgrounds"},
 }
 
