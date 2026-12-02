@@ -145,3 +145,85 @@ func TestCheckChatMessageSent(t *testing.T) {
 		t.Fatalf("expected Twitch drop reason, got %v", err)
 	}
 }
+
+func TestNormalizeChannelName(t *testing.T) {
+	cases := map[string]string{
+		"grep_ban":    "grep_ban",
+		" @grep_ban ": "grep_ban",
+		"#grep_ban":   "grep_ban",
+		"@#grep_ban":  "grep_ban",
+		"  ":          "",
+		"@#":          "",
+	}
+	for input, want := range cases {
+		if got := NormalizeChannelName(input); got != want {
+			t.Errorf("NormalizeChannelName(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestSayToResolvesAtPrefixedLoginAndSendsToThatChannel(t *testing.T) {
+	requests := 0
+	runtime := &Runtime{
+		clientID:    "client-id",
+		broadcaster: twitch.ChatUser{ID: "sender-id"},
+		activeToken: "access-token",
+		sent:        make(map[string]time.Time),
+		http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			requests++
+			if request.Header.Get("Authorization") != "Bearer access-token" || request.Header.Get("Client-Id") != "client-id" {
+				t.Fatalf("unexpected Twitch auth headers: %v", request.Header)
+			}
+			switch request.Method {
+			case http.MethodGet:
+				if request.URL.Query().Get("login") != "grep_ban" {
+					t.Fatalf("Helix received login %q, want normalized login", request.URL.Query().Get("login"))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"channel-id","login":"grep_ban"}]}`))}, nil
+			case http.MethodPost:
+				var payload map[string]string
+				if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+					t.Fatal(err)
+				}
+				if payload["broadcaster_id"] != "channel-id" || payload["sender_id"] != "sender-id" || payload["message"] != "hello from StreamHata" {
+					t.Fatalf("message routed incorrectly: %+v", payload)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[{"is_sent":true}]}`))}, nil
+			default:
+				t.Fatalf("unexpected Twitch request method %s", request.Method)
+				return nil, nil
+			}
+		})},
+	}
+
+	if err := runtime.SayTo(context.Background(), "@grep_ban", "hello from StreamHata"); err != nil {
+		t.Fatalf("SayTo failed: %v", err)
+	}
+	if requests != 2 {
+		t.Fatalf("Twitch requests = %d, want resolve + send", requests)
+	}
+}
+
+func TestSayToDoesNotSendWhenChannelCannotBeResolved(t *testing.T) {
+	posted := false
+	runtime := &Runtime{
+		clientID:    "client-id",
+		broadcaster: twitch.ChatUser{ID: "sender-id"},
+		activeToken: "access-token",
+		sent:        make(map[string]time.Time),
+		http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if request.Method == http.MethodPost {
+				posted = true
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[]}`))}, nil
+		})},
+	}
+
+	err := runtime.SayTo(context.Background(), "@missing_channel", "hello")
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected unresolved-channel error, got %v", err)
+	}
+	if posted {
+		t.Fatal("message was posted without resolving the target channel")
+	}
+}

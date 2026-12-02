@@ -66,3 +66,22 @@ func TestDisableClearsEmotes(t *testing.T) {
 		t.Fatal("disable must clear emote cache")
 	}
 }
+
+func TestRefreshCallbackReceivesCurrentTermsAndClearsAfterDisable(t *testing.T) {
+	service := New()
+	service.emotes = map[string]string{"GlobalCat": "global", "ChannelDog": "channel"}
+	var snapshots [][]string
+	service.SetOnRefresh(func(names []string) {
+		snapshots = append(snapshots, names)
+	})
+
+	if len(snapshots) != 1 || len(snapshots[0]) != 2 || snapshots[0][0] != "ChannelDog" || snapshots[0][1] != "GlobalCat" {
+		t.Fatalf("initial protected terms were not delivered in a stable order: %+v", snapshots)
+	}
+	if err := service.SetEnabled(false); err != nil {
+		t.Fatalf("disable emotes: %v", err)
+	}
+	if len(snapshots) != 2 || len(snapshots[1]) != 0 {
+		t.Fatalf("disabling 7TV must clear protected terms, got %+v", snapshots)
+	}
+}

@@ -514,6 +514,7 @@ func (chats *channelChats) forUser(user *data_base.User) *connectedChat {
 	channelWidgets := widgets.NewForChannel(chats.db, channelID)
 	channelWelcome := welcome.NewForChannel(chats.db, runtime, channelID)
 	channelEmotes := seventv.New()
+	channelEmotes.SetOnRefresh(history.SetProtectedTerms)
 	channelSync := syncstate.New()
 	channelMusic := music.NewForChannel(chats.db, channelID)
 	channelMusic.SetChannelLogin(user.Username)

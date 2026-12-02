@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/p7x-dev/nameless-streamhata-backend/netcfg"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 )
@@ -47,6 +48,7 @@ type Service struct {
 	updatedAt time.Time
 	lastError string
 	enabled   bool
+	onRefresh func([]string)
 
 	http *http.Client
 }
@@ -83,14 +85,16 @@ func (s *Service) Enabled() bool {
 func (s *Service) SetEnabled(enabled bool) error {
 	s.mu.Lock()
 	s.enabled = enabled
+	if !enabled {
+		s.emotes = make(map[string]string)
+	}
+	callback := s.onRefresh
+	names := emoteNames(s.emotes)
 	s.mu.Unlock()
 
-	if !enabled {
-		s.mu.Lock()
-		s.emotes = make(map[string]string)
-		s.mu.Unlock()
+	if callback != nil {
+		callback(names)
 	}
-
 	return nil
 }
 
@@ -125,6 +129,26 @@ func (s *Service) SetChannel(channelID string) {
 	s.mu.Unlock()
 
 	go s.Refresh(context.Background())
+}
+
+// SetOnRefresh notifies channel services when the complete global + channel set changes.
+func (s *Service) SetOnRefresh(callback func([]string)) {
+	s.mu.Lock()
+	s.onRefresh = callback
+	names := emoteNames(s.emotes)
+	s.mu.Unlock()
+	if callback != nil {
+		callback(names)
+	}
+}
+
+func emoteNames(emotes map[string]string) []string {
+	names := make([]string, 0, len(emotes))
+	for name := range emotes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Run обновляет наборы раз в 15 минут.
@@ -168,7 +192,12 @@ func (s *Service) Refresh(ctx context.Context) {
 	s.emotes = emotes
 	s.updatedAt = time.Now().UTC()
 	s.lastError = ""
+	callback := s.onRefresh
+	names := emoteNames(emotes)
 	s.mu.Unlock()
+	if callback != nil {
+		callback(names)
+	}
 }
 
 func (s *Service) loadGlobal(ctx context.Context, url string, target map[string]string) error {

@@ -282,12 +282,16 @@ func (r *Runtime) CurrentChannelID() string {
 
 // SayTo отправляет сообщение в чат произвольного Twitch-канала от имени
 // авторизованного стримера. Получателю не нужен StreamHata.
+func NormalizeChannelName(channel string) string {
+	return strings.TrimLeft(strings.TrimSpace(channel), "@#")
+}
+
 func (r *Runtime) SayTo(ctx context.Context, channel, text string) error {
 	token, senderID, err := r.credentials()
 	if err != nil {
 		return err
 	}
-	channel = strings.TrimPrefix(strings.TrimSpace(channel), "#")
+	channel = NormalizeChannelName(channel)
 	if channel == "" {
 		return errors.New("chat: empty channel")
 	}

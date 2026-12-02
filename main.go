@@ -302,6 +302,7 @@ func main() {
 	alertsService := alerts.New()
 
 	sevenTVService := seventv.New()
+	sevenTVService.SetOnRefresh(chatService.SetProtectedTerms)
 	go sevenTVService.Run(ctx)
 
 	notifyService := notify.New(musicDB)
@@ -416,7 +417,7 @@ func main() {
 
 			return
 		}
-		channel := strings.TrimPrefix(strings.TrimSpace(body.Channel), "#")
+		channel := chatruntime.NormalizeChannelName(body.Channel)
 		channelChat, err := channelChats.connectUser(user)
 		if err != nil {
 			http.Error(response, "Twitch chat unavailable", http.StatusBadGateway)
