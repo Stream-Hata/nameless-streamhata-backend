@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"path"
 	"sort"
 	"strconv"
@@ -67,19 +68,29 @@ type StreamerPlaylist struct {
 }
 
 type PlaybackControl struct {
-	Revision uint64 `json:"revision"`
-	Action   string `json:"action"`
+	Revision        uint64  `json:"revision"`
+	Action          string  `json:"action"`
+	PositionSeconds float64 `json:"positionSeconds,omitempty"`
+}
+
+type PlaybackPosition struct {
+	VideoID         string    `json:"videoId"`
+	PositionSeconds float64   `json:"positionSeconds"`
+	DurationSeconds float64   `json:"durationSeconds"`
+	Paused          bool      `json:"paused"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 // Service — трек-лист стрима: парсит ссылки из чата, хранит и экспортирует.
 type Service struct {
-	mu              sync.RWMutex
-	tracks          map[string]*Track
-	current         string
-	controlRevision uint64
-	controlAction   string
-	controlCommands []PlaybackControl
-	enabled         bool
+	mu               sync.RWMutex
+	tracks           map[string]*Track
+	current          string
+	controlRevision  uint64
+	controlAction    string
+	controlCommands  []PlaybackControl
+	playbackPosition PlaybackPosition
+	enabled          bool
 
 	db           *sql.DB
 	channelID    string
@@ -516,12 +527,19 @@ func (s *Service) SetCurrent(videoID string) {
 
 	if videoID == "" {
 		s.current = ""
+		s.playbackPosition = PlaybackPosition{Paused: true, UpdatedAt: time.Now()}
 		s.persistCurrentLocked()
 
 		return
 	}
 
 	if s.findTrackLocked(videoID) != nil {
+		if s.current != videoID {
+			track := s.findTrackLocked(videoID)
+			s.playbackPosition = PlaybackPosition{
+				VideoID: videoID, DurationSeconds: float64(track.DurationSeconds), Paused: true, UpdatedAt: time.Now(),
+			}
+		}
 		s.current = videoID
 		s.persistCurrentLocked()
 	}
@@ -643,19 +661,65 @@ func (s *Service) Current() *Track {
 }
 
 // SetPlaybackCommand publishes a one-shot command for the now-playing overlay.
-func (s *Service) SetPlaybackCommand(action string) (uint64, bool) {
-	if action != "toggle" && action != "next" {
+func (s *Service) SetPlaybackCommand(action string, seconds ...float64) (uint64, bool) {
+	position := 0.0
+	if action == "seek" {
+		if len(seconds) == 0 || math.IsNaN(seconds[0]) || math.IsInf(seconds[0], 0) || seconds[0] < 0 || seconds[0] > 86400 {
+			return 0, false
+		}
+		position = seconds[0]
+	} else if action != "toggle" && action != "next" && action != "rewind" && action != "undo-rewind" {
 		return 0, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.controlRevision++
 	s.controlAction = action
-	s.controlCommands = append(s.controlCommands, PlaybackControl{Revision: s.controlRevision, Action: action})
+	s.controlCommands = append(s.controlCommands, PlaybackControl{Revision: s.controlRevision, Action: action, PositionSeconds: position})
 	if len(s.controlCommands) > 64 {
 		s.controlCommands = append([]PlaybackControl(nil), s.controlCommands[len(s.controlCommands)-64:]...)
 	}
 	return s.controlRevision, true
+}
+
+// SetPlaybackPosition publishes the active overlay's position for the dashboard's remote seek control.
+func (s *Service) SetPlaybackPosition(videoID string, position, duration float64, paused bool) bool {
+	videoID = strings.TrimSpace(videoID)
+	if videoID == "" || math.IsNaN(position) || math.IsInf(position, 0) || math.IsNaN(duration) || math.IsInf(duration, 0) || position < 0 || duration < 0 || position > 86400 || duration > 86400 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current != videoID {
+		return false
+	}
+	if duration <= 0 {
+		duration = s.playbackPosition.DurationSeconds
+	}
+	if duration > 0 && position > duration {
+		position = duration
+	}
+	s.playbackPosition = PlaybackPosition{
+		VideoID: videoID, PositionSeconds: position, DurationSeconds: duration, Paused: paused, UpdatedAt: time.Now(),
+	}
+	return true
+}
+
+// PlaybackPosition returns the last reported position, advancing it while the overlay is playing.
+func (s *Service) PlaybackPosition() PlaybackPosition {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	state := s.playbackPosition
+	if state.VideoID == "" || state.VideoID != s.current {
+		return PlaybackPosition{VideoID: s.current, Paused: true}
+	}
+	if !state.Paused && !state.UpdatedAt.IsZero() {
+		state.PositionSeconds += time.Since(state.UpdatedAt).Seconds()
+	}
+	if state.DurationSeconds > 0 && state.PositionSeconds > state.DurationSeconds {
+		state.PositionSeconds = state.DurationSeconds
+	}
+	return state
 }
 
 // PlaybackCommand returns the latest command revision for overlay polling.

@@ -1415,6 +1415,15 @@ func (a commandActioner) Perform(ctx context.Context, action, value string, mess
 			return "сейчас ничего не играет", nil, true
 		}
 		return "сейчас играет: " + track.URL, nil, true
+	case "music.toggle", "music.next", "music.rewind", "music.undo-rewind":
+		if a.music == nil {
+			return "", fmt.Errorf("music is unavailable for this channel"), true
+		}
+		control := strings.TrimPrefix(action, "music.")
+		if _, ok := a.music.SetPlaybackCommand(control); !ok {
+			return "", fmt.Errorf("invalid music control action"), true
+		}
+		return "", nil, true
 	case "widget.enable", "widget.disable", "widget.toggle":
 		kind := strings.TrimSpace(value)
 		if a.widgets != nil && kind != "" {

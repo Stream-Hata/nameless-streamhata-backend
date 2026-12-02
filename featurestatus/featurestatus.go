@@ -62,6 +62,12 @@ var catalog = []Feature{
 	{ID: "game-discussions"},
 	{ID: "event-reminders"},
 	{ID: "obs-widgets"},
+	{ID: "chat-widget-customization"},
+	{ID: "steam-auth"},
+	{ID: "music-playback-controls"},
+	{ID: "music-hotkeys"},
+	{ID: "page-guides"},
+	{ID: "webgl-custom-backgrounds"},
 }
 
 var defaultUnstable = []string{
@@ -75,6 +81,14 @@ var defaultUnstable = []string{
 	"webgl-3d",
 	"faq-documentation",
 	"obs-preview",
+}
+
+var defaultExperimental = []string{
+	"chat-widget-customization",
+	"steam-auth",
+	"music-playback-controls",
+	"music-hotkeys",
+	"webgl-custom-backgrounds",
 }
 
 var featureIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,79}$`)
@@ -355,9 +369,12 @@ func stagePriority(value string) int {
 }
 
 func defaultStages() map[string][]string {
-	stages := make(map[string][]string, len(defaultUnstable))
+	stages := make(map[string][]string, len(defaultUnstable)+len(defaultExperimental))
 	for _, id := range defaultUnstable {
 		stages[id] = []string{"unstable"}
+	}
+	for _, id := range defaultExperimental {
+		stages[id] = []string{"experimental"}
 	}
 	return stages
 }

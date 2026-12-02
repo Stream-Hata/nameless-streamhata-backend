@@ -87,7 +87,7 @@ func NewService(maxMessages int, translator LLMTranslator) *Service {
 
 	return &Service{
 		translator:      translator,
-		autoTranslation: true,
+		autoTranslation: false,
 		messages:        make([]twitch.TwitchChatMessage, 0, maxMessages),
 		seen:            make(map[string]struct{}),
 		channels:        make(map[string]struct{}),
