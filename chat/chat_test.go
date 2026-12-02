@@ -21,6 +21,7 @@ func TestReceiveNormalizesTranslit(t *testing.T) {
 		received = append(received, m)
 	})
 
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(message("m1", "privet kak dela"))
 
 	if recent := service.Recent(10); len(recent) != 1 || recent[0].Text != "привет как дела" {
@@ -69,6 +70,7 @@ func TestReceiveTranslatesOriginalMixedMessage(t *testing.T) {
 		return translated, nil
 	}))
 
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(message("m1", original))
 
 	if recent := service.Recent(10); len(recent) != 1 || recent[0].Text != translated {
@@ -114,6 +116,7 @@ func TestReceiveCorrectsRussianCommas(t *testing.T) {
 		return corrected, nil
 	}))
 
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(message("m1", original))
 
 	if recent := service.Recent(10); len(recent) != 1 || recent[0].Text != corrected {
@@ -126,6 +129,7 @@ func TestReceiveKeepsOriginalWhenTranslatorEchoesInput(t *testing.T) {
 		return text, nil
 	}))
 
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(message("m1", "pft,bcm"))
 
 	if recent := service.Recent(10); len(recent) != 1 || recent[0].Text != "pft,bcm" {
@@ -186,6 +190,7 @@ func TestReceiveRepliesToOriginalTwitchMessage(t *testing.T) {
 	})
 	incoming := message("original-id", "t,extt ujdybot")
 	incoming.Author.Login = "grep_ban"
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(incoming)
 	if !replied {
 		t.Fatal("translation was not sent")
@@ -213,6 +218,7 @@ func TestRepeatedTextUsesOneTranslationAndRepliesToBothMessages(t *testing.T) {
 		},
 	})
 
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(message("first", "ujdyj"))
 	service.Receive(message("first", "ujdyj"))
 	service.Receive(message("second", "ujdyj"))
@@ -236,6 +242,7 @@ func TestReceiveLabelsTranslationSentToTwitch(t *testing.T) {
 	}))
 	incoming := message("m1", "pft,bcm")
 	incoming.Author.Login = "grep_ban"
+	service.SetAutoTranslationEnabled(true)
 	service.Receive(incoming)
 	service.Receive(message("m2", "обычный текст"))
 

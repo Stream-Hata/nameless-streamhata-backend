@@ -342,7 +342,7 @@ func (chats *channelChats) channelForWidgetToken(ctx context.Context, token stri
 func (chats *channelChats) issueWidgetToken(ctx context.Context, channelID int64) (string, error) {
 	var encrypted string
 	err := chats.db.QueryRowContext(ctx, `
-		SELECT token_ciphertext FROM widget_access_tokens WHERE channel_id = $1`, channelID).Scan(&encrypted)
+		SELECT COALESCE(token_ciphertext, '') FROM widget_access_tokens WHERE channel_id = $1`, channelID).Scan(&encrypted)
 	if err == nil && encrypted != "" {
 		return data_base.DecryptSecret(encrypted)
 	}
@@ -371,7 +371,7 @@ func (chats *channelChats) issueWidgetToken(ctx context.Context, channelID int64
 	if err == sql.ErrNoRows {
 		// Another request created the token concurrently; return that stable token.
 		if err := chats.db.QueryRowContext(ctx, `
-			SELECT token_ciphertext FROM widget_access_tokens WHERE channel_id = $1`, channelID).Scan(&encrypted); err != nil {
+			SELECT COALESCE(token_ciphertext, '') FROM widget_access_tokens WHERE channel_id = $1`, channelID).Scan(&encrypted); err != nil {
 			return "", err
 		}
 		return data_base.DecryptSecret(encrypted)
