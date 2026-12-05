@@ -141,9 +141,29 @@ type TwitchChatMessage struct {
 }
 
 type ChannelReward struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Prompt  string `json:"prompt"`
-	Cost    int    `json:"cost"`
-	Enabled bool   `json:"is_enabled"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Prompt        string `json:"prompt"`
+	Cost          int    `json:"cost"`
+	Enabled       bool   `json:"is_enabled"`
+	InputRequired bool   `json:"is_user_input_required"`
+	Cooldown      struct {
+		Enabled bool `json:"is_enabled"`
+		Seconds int  `json:"global_cooldown_seconds"`
+	} `json:"global_cooldown_setting"`
+	PerStream struct {
+		Enabled bool `json:"is_enabled"`
+		Limit   int  `json:"max_per_stream"`
+	} `json:"max_per_stream_setting"`
+	PerViewer struct {
+		Enabled bool `json:"is_enabled"`
+		Limit   int  `json:"max_per_user_per_stream"`
+	} `json:"max_per_user_per_stream_setting"`
+}
+
+type ChannelRewardOptions struct {
+	InputRequired   *bool `json:"is_user_input_required"`
+	CooldownSeconds *int  `json:"global_cooldown_seconds"`
+	PerStream       *int  `json:"max_per_stream"`
+	PerViewer       *int  `json:"max_per_user_per_stream"`
 }

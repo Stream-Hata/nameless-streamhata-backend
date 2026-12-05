@@ -227,3 +227,22 @@ func TestSayToDoesNotSendWhenChannelCannotBeResolved(t *testing.T) {
 		t.Fatal("message was posted without resolving the target channel")
 	}
 }
+
+func TestChannelRewardBodyIncludesConfiguredLimits(t *testing.T) {
+	required, cooldown, perStream, perViewer := true, 60, 0, 3
+	body := channelRewardBody("Wheel", "Enter a lot", 100, true, twitch.ChannelRewardOptions{
+		InputRequired: &required, CooldownSeconds: &cooldown, PerStream: &perStream, PerViewer: &perViewer,
+	})
+	want := map[string]any{
+		"is_user_input_required": true, "is_global_cooldown_enabled": true, "global_cooldown_seconds": 60,
+		"is_max_per_stream_enabled": false, "is_max_per_user_per_stream_enabled": true, "max_per_user_per_stream": 3,
+	}
+	for key, expected := range want {
+		if got := body[key]; got != expected {
+			t.Errorf("%s = %v, want %v", key, got, expected)
+		}
+	}
+	if _, ok := body["max_per_stream"]; ok {
+		t.Error("disabled per-stream limit must not send a zero limit")
+	}
+}

@@ -51,8 +51,8 @@ type CommandRunner interface {
 
 type RewardManager interface {
 	ListChannelRewards(ctx context.Context) ([]twitch.ChannelReward, error)
-	CreateChannelReward(ctx context.Context, title, prompt string, cost int, enabled bool) (twitch.ChannelReward, error)
-	UpdateChannelReward(ctx context.Context, id, title, prompt string, cost int, enabled bool) (twitch.ChannelReward, error)
+	CreateChannelReward(ctx context.Context, title, prompt string, cost int, enabled bool, options twitch.ChannelRewardOptions) (twitch.ChannelReward, error)
+	UpdateChannelReward(ctx context.Context, id, title, prompt string, cost int, enabled bool, options twitch.ChannelRewardOptions) (twitch.ChannelReward, error)
 	DeleteChannelReward(ctx context.Context, id string) error
 }
 
@@ -208,9 +208,10 @@ type redemptionEvent struct {
 	UserName  string `json:"user_name"`
 
 	Reward struct {
-		ID    string `json:"id"`
-		Title string `json:"title"`
-		Cost  int    `json:"cost"`
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Prompt string `json:"prompt"`
+		Cost   int    `json:"cost"`
 	} `json:"reward"`
 	UserInput string `json:"user_input"`
 }
@@ -267,7 +268,7 @@ func (s *Service) HandleNotification(subscriptionType string, raw json.RawMessag
 		s.records = s.records[len(s.records)-100:]
 	}
 
-	mapping := s.matchLocked(event.Reward.Title)
+	mapping := s.matchLocked(event.Reward.ID, event.Reward.Title)
 	s.mu.Unlock()
 
 	if mapping == nil {
@@ -288,7 +289,13 @@ func (s *Service) updateStatus(event redemptionEvent) {
 	}
 }
 
-func (s *Service) matchLocked(title string) *Mapping {
+func (s *Service) matchLocked(rewardID, title string) *Mapping {
+	if mapping := s.mappings[rewardID]; mapping != nil {
+		if mapping.Enabled {
+			return mapping
+		}
+		return nil
+	}
 	for _, mapping := range s.mappings {
 		if mapping.Enabled && strings.EqualFold(mapping.RewardTitle, title) {
 			return mapping
@@ -352,7 +359,7 @@ func (s *Service) execute(ctx context.Context, mapping Mapping, event redemption
 			title = event.Reward.Title
 		}
 
-		luckText := strings.ToLower(message + " " + mapping.Payload + " " + event.Reward.Title)
+		luckText := strings.ToLower(message + " " + mapping.Payload + " " + event.Reward.Title + " " + event.Reward.Prompt)
 		luck := strings.Contains(luckText, "удач") || strings.Contains(luckText, "luck")
 		if s.wheelEntry != nil {
 			if err := s.wheelEntry(userID, login, name, title, luck, event.Reward.Cost); err != nil {
@@ -449,6 +456,7 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 		})
 	}
 	type rewardBody struct {
+		twitch.ChannelRewardOptions
 		ID      string `json:"id"`
 		Title   string `json:"title"`
 		Prompt  string `json:"prompt"`
@@ -500,7 +508,12 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 				action = "say"
 			}
 
-			reward, err := service.rewards.CreateChannelReward(request.Context(), body.Title, body.Prompt, body.Cost, body.Enabled)
+			if body.InputRequired == nil && action == "wheel" {
+				required := true
+				body.InputRequired = &required
+			}
+
+			reward, err := service.rewards.CreateChannelReward(request.Context(), body.Title, body.Prompt, body.Cost, body.Enabled, body.ChannelRewardOptions)
 			if err != nil {
 				writeJSON(response, http.StatusBadGateway, map[string]string{"error": err.Error()})
 
@@ -525,7 +538,7 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 				return
 			}
 
-			reward, err := service.rewards.UpdateChannelReward(request.Context(), body.ID, body.Title, body.Prompt, body.Cost, body.Enabled)
+			reward, err := service.rewards.UpdateChannelReward(request.Context(), body.ID, body.Title, body.Prompt, body.Cost, body.Enabled, body.ChannelRewardOptions)
 			if err != nil {
 				writeJSON(response, http.StatusBadGateway, map[string]string{"error": err.Error()})
 

@@ -1123,7 +1123,7 @@ func (r *Runtime) ChatBadges(ctx context.Context) (map[string]string, error) {
 	return result, nil
 }
 
-// ListChannelRewards возвращает управляемые награды канала.
+// ListChannelRewards возвращает пользовательские награды канала.
 func (r *Runtime) ListChannelRewards(ctx context.Context) ([]twitch.ChannelReward, error) {
 	token, broadcasterID, err := r.credentials()
 	if err != nil {
@@ -1131,7 +1131,7 @@ func (r *Runtime) ListChannelRewards(ctx context.Context) ([]twitch.ChannelRewar
 	}
 
 	endpoint := fmt.Sprintf(
-		"https://api.twitch.tv/helix/channel_points/custom_rewards?broadcaster_id=%s&only_manageable_rewards=true",
+		"https://api.twitch.tv/helix/channel_points/custom_rewards?broadcaster_id=%s",
 		broadcasterID,
 	)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -1152,17 +1152,37 @@ func (r *Runtime) ListChannelRewards(ctx context.Context) ([]twitch.ChannelRewar
 }
 
 // CreateChannelReward создаёт награду channel points.
-func (r *Runtime) CreateChannelReward(ctx context.Context, title, prompt string, cost int, enabled bool) (twitch.ChannelReward, error) {
-	return r.channelReward(ctx, http.MethodPost, "", map[string]any{
-		"title": title, "prompt": prompt, "cost": cost, "is_enabled": enabled,
-	})
+func (r *Runtime) CreateChannelReward(ctx context.Context, title, prompt string, cost int, enabled bool, options twitch.ChannelRewardOptions) (twitch.ChannelReward, error) {
+	return r.channelReward(ctx, http.MethodPost, "", channelRewardBody(title, prompt, cost, enabled, options))
 }
 
 // UpdateChannelReward обновляет награду channel points.
-func (r *Runtime) UpdateChannelReward(ctx context.Context, id, title, prompt string, cost int, enabled bool) (twitch.ChannelReward, error) {
-	return r.channelReward(ctx, http.MethodPatch, id, map[string]any{
-		"title": title, "prompt": prompt, "cost": cost, "is_enabled": enabled,
-	})
+func (r *Runtime) UpdateChannelReward(ctx context.Context, id, title, prompt string, cost int, enabled bool, options twitch.ChannelRewardOptions) (twitch.ChannelReward, error) {
+	return r.channelReward(ctx, http.MethodPatch, id, channelRewardBody(title, prompt, cost, enabled, options))
+}
+
+func channelRewardBody(title, prompt string, cost int, enabled bool, options twitch.ChannelRewardOptions) map[string]any {
+	body := map[string]any{"title": title, "prompt": prompt, "cost": cost, "is_enabled": enabled}
+	if options.InputRequired != nil {
+		body["is_user_input_required"] = *options.InputRequired
+	}
+	for _, limit := range []struct {
+		value      *int
+		valueKey   string
+		enabledKey string
+	}{
+		{options.CooldownSeconds, "global_cooldown_seconds", "is_global_cooldown_enabled"},
+		{options.PerStream, "max_per_stream", "is_max_per_stream_enabled"},
+		{options.PerViewer, "max_per_user_per_stream", "is_max_per_user_per_stream_enabled"},
+	} {
+		if limit.value != nil {
+			body[limit.enabledKey] = *limit.value > 0
+			if *limit.value > 0 {
+				body[limit.valueKey] = *limit.value
+			}
+		}
+	}
+	return body
 }
 
 func (r *Runtime) channelReward(ctx context.Context, method, id string, body map[string]any) (twitch.ChannelReward, error) {

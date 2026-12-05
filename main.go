@@ -1477,7 +1477,7 @@ func (a commandActioner) Perform(ctx context.Context, action, value string, mess
 		if len(parts) > 3 {
 			enabled = strings.EqualFold(strings.TrimSpace(parts[3]), "true") || strings.TrimSpace(parts[3]) == "1"
 		}
-		_, err := a.chat.CreateChannelReward(ctx, strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), cost, enabled)
+		_, err := a.chat.CreateChannelReward(ctx, strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), cost, enabled, twitch.ChannelRewardOptions{})
 
 		return "награда создана", err, true
 	case "reward.update":
@@ -1490,7 +1490,7 @@ func (a commandActioner) Perform(ctx context.Context, action, value string, mess
 		if len(parts) > 4 {
 			enabled = strings.EqualFold(strings.TrimSpace(parts[4]), "true") || strings.TrimSpace(parts[4]) == "1"
 		}
-		_, err := a.chat.UpdateChannelReward(ctx, strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2]), cost, enabled)
+		_, err := a.chat.UpdateChannelReward(ctx, strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2]), cost, enabled, twitch.ChannelRewardOptions{})
 
 		return "награда обновлена", err, true
 	case "reward.delete":
