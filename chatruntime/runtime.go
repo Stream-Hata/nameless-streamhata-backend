@@ -2194,6 +2194,9 @@ func (r *Runtime) fetchBroadcaster(ctx context.Context, accessToken string) (twi
 
 func (r *Runtime) receiveChat(message twitch.TwitchChatMessage) {
 	log.Printf("[Twitch chat] inbound channel=%q author=%q id=%q text=%q", message.Broadcaster.Login, message.Author.Login, message.MessageID, message.Text)
+	if r.viewers != nil && message.Author.ID != "" {
+		r.viewers.UpdateViewer(message.Author.ID, message.Author.Login, message.Author.DisplayName)
+	}
 	if message.Author.ID != "" && message.Author.ID == message.Broadcaster.ID && r.IsOwnText(message.Text) {
 		r.chat.ReceiveOwn(message)
 		return

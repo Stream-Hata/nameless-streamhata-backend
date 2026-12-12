@@ -18,6 +18,7 @@ import (
 
 const (
 	chattersURL      = "https://api.twitch.tv/helix/chat/chatters"
+	streamsURL       = "https://api.twitch.tv/helix/streams"
 	chattersInterval = 60 * time.Second
 	streakQueueDelay = 20 * time.Second
 )
@@ -45,10 +46,26 @@ type WatchStreakEvent struct {
 	ChannelPointsAwarded int `json:"channelPointsAwarded"`
 }
 
-// ListResponse — снимок зрителей для панели.
+// ActiveChatter — пользователь, который сейчас находится в чате.
+type ActiveChatter struct {
+	UserID      string `json:"userId"`
+	Login       string `json:"login"`
+	DisplayName string `json:"displayName"`
+	IsStreamer  bool   `json:"isStreamer"`
+}
+
+// ListResponse — снимок зрителей, активных чаттеров и текущей игры.
 type ListResponse struct {
-	Total   int      `json:"total"`
-	Viewers []Viewer `json:"viewers"`
+	Total          int             `json:"total"`
+	Viewers        []Viewer        `json:"viewers"`
+	ActiveChatters []ActiveChatter `json:"activeChatters"`
+	CurrentGame    string          `json:"currentGame"`
+}
+
+type streamsResponse struct {
+	Data []struct {
+		GameName string `json:"game_name"`
+	} `json:"data"`
 }
 
 type chattersResponse struct {
@@ -87,8 +104,10 @@ type Runtime struct {
 	clientID string
 	http     *http.Client
 
-	mu      sync.Mutex
-	viewers map[string]Viewer
+	mu             sync.Mutex
+	viewers        map[string]Viewer
+	activeChatters map[string]ActiveChatter
+	currentGame    string
 
 	onTick   func([]Viewer)
 	onStreak func(WatchStreakEvent)
@@ -123,10 +142,11 @@ func (r *Runtime) SetOnStreak(hook func(WatchStreakEvent)) {
 
 func New(clientID string) *Runtime {
 	return &Runtime{
-		clientID:    clientID,
-		http:        netcfg.NewHTTPClient(20 * time.Second),
-		viewers:     make(map[string]Viewer),
-		streakDelay: streakQueueDelay,
+		clientID:       clientID,
+		http:           netcfg.NewHTTPClient(20 * time.Second),
+		viewers:        make(map[string]Viewer),
+		activeChatters: make(map[string]ActiveChatter),
+		streakDelay:    streakQueueDelay,
 	}
 }
 
@@ -156,6 +176,8 @@ func (r *Runtime) Stop() {
 	cancel := r.cancel
 	r.cancel = nil
 	r.running = false
+	r.activeChatters = make(map[string]ActiveChatter)
+	r.currentGame = ""
 
 	if r.queueTimer != nil {
 		r.queueTimer.Stop()
@@ -195,6 +217,11 @@ func (r *Runtime) UpdateViewer(userID, login, displayName string) Viewer {
 	}
 
 	r.viewers[userID] = viewer
+	if userID != "" && !bots.Is(login) {
+		r.activeChatters[userID] = ActiveChatter{
+			UserID: userID, Login: login, DisplayName: displayName, IsStreamer: userID == r.broadcasterID,
+		}
+	}
 
 	return viewer
 }
@@ -296,7 +323,16 @@ func (r *Runtime) Snapshot(letter, streak string) ListResponse {
 		viewers = append(viewers, viewer)
 	}
 
+	activeChatters := make([]ActiveChatter, 0, len(r.activeChatters))
+	for _, chatter := range r.activeChatters {
+		activeChatters = append(activeChatters, chatter)
+	}
+	currentGame := r.currentGame
 	r.mu.Unlock()
+
+	sort.Slice(activeChatters, func(i, j int) bool {
+		return strings.ToLower(activeChatters[i].DisplayName) < strings.ToLower(activeChatters[j].DisplayName)
+	})
 
 	if normalized := strings.ToLower(strings.TrimSpace(letter)); normalized != "" {
 		filtered := viewers[:0]
@@ -317,7 +353,7 @@ func (r *Runtime) Snapshot(letter, streak string) ListResponse {
 		sort.Slice(viewers, func(i, j int) bool { return viewers[i].WatchStreak > viewers[j].WatchStreak })
 	}
 
-	return ListResponse{Total: len(viewers), Viewers: viewers}
+	return ListResponse{Total: len(viewers), Viewers: viewers, ActiveChatters: activeChatters, CurrentGame: currentGame}
 }
 
 func (r *Runtime) GetLatestStreak() *WatchStreakEvent {
@@ -385,6 +421,7 @@ func (r *Runtime) refreshChatters(ctx context.Context) {
 	}
 
 	cursor := ""
+	activeChatters := make(map[string]ActiveChatter)
 
 	for {
 		params := url.Values{}
@@ -424,6 +461,12 @@ func (r *Runtime) refreshChatters(ctx context.Context) {
 
 		for _, chatter := range data.Data {
 			r.UpdateViewer(chatter.UserID, chatter.UserLogin, chatter.UserName)
+			if chatter.UserID != "" && !bots.Is(chatter.UserLogin) {
+				activeChatters[chatter.UserID] = ActiveChatter{
+					UserID: chatter.UserID, Login: chatter.UserLogin, DisplayName: chatter.UserName,
+					IsStreamer: chatter.UserID == broadcasterID,
+				}
+			}
 		}
 
 		cursor = data.Pagination.Cursor
@@ -433,7 +476,13 @@ func (r *Runtime) refreshChatters(ctx context.Context) {
 		}
 	}
 
+	currentGame, gameUpdated := r.fetchCurrentGame(ctx, broadcasterID, accessToken)
+
 	r.mu.Lock()
+	r.activeChatters = activeChatters
+	if gameUpdated {
+		r.currentGame = currentGame
+	}
 	hook := r.onTick
 	snapshot := make([]Viewer, 0, len(r.viewers))
 
@@ -446,4 +495,35 @@ func (r *Runtime) refreshChatters(ctx context.Context) {
 	if hook != nil {
 		hook(snapshot)
 	}
+}
+
+func (r *Runtime) fetchCurrentGame(ctx context.Context, broadcasterID, accessToken string) (string, bool) {
+	params := url.Values{}
+	params.Set("user_id", broadcasterID)
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, streamsURL+"?"+params.Encode(), nil)
+	if err != nil {
+		return "", false
+	}
+
+	request.Header.Set("Authorization", "Bearer "+accessToken)
+	request.Header.Set("Client-Id", r.clientID)
+
+	response, err := r.http.Do(request)
+	if err != nil {
+		log.Printf("[Viewer] stream request failed: %v", err)
+		return "", false
+	}
+	defer response.Body.Close()
+
+	var data streamsResponse
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&data) != nil {
+		log.Printf("[Viewer] stream request returned %d", response.StatusCode)
+		return "", false
+	}
+	if len(data.Data) == 0 {
+		return "", true
+	}
+
+	return data.Data[0].GameName, true
 }
