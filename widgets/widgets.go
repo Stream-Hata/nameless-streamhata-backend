@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"sync"
 )
@@ -13,30 +14,31 @@ const storageKey = "widgets"
 const configsKey = "widget_configs"
 
 var defaultWidgets = map[string]bool{
-	"jury":       true,
-	"timer":      true,
-	"hotbar":     true,
-	"roulette":   true,
-	"alerts":     false,
-	"events":     false,
-	"donations":  true,
-	"audio":      true,
-	"wheel":      false,
-	"chat":       true,
-	"points":     false,
-	"music":      false,
-	"nowplaying": false,
-	"streaks":    true,
-	"dice":       false,
+	"jury":          true,
+	"timer":         true,
+	"hotbar":        true,
+	"roulette":      true,
+	"alerts":        false,
+	"events":        false,
+	"donations":     true,
+	"audio":         true,
+	"wheel":         false,
+	"chat":          true,
+	"points":        false,
+	"music":         false,
+	"nowplaying":    false,
+	"streaks":       true,
+	"dice":          false,
 	"chat-dwellers": false,
 }
 
 type Service struct {
-	mu        sync.RWMutex
-	settings  map[string]bool
-	configs   map[string]map[string]any
-	db        *sql.DB
-	channelID string
+	configWrite sync.Mutex
+	mu          sync.RWMutex
+	settings    map[string]bool
+	configs     map[string]map[string]any
+	db          *sql.DB
+	channelID   string
 }
 
 func New(db *sql.DB) *Service {
@@ -84,6 +86,8 @@ func (s *Service) load() {
 		return
 	}
 
+	defer s.loadConfigs()
+
 	var raw []byte
 
 	if err := s.db.QueryRowContext(
@@ -106,6 +110,9 @@ func (s *Service) load() {
 	}
 	s.mu.Unlock()
 
+}
+
+func (s *Service) loadConfigs() {
 	var configsRaw []byte
 
 	if err := s.db.QueryRowContext(
@@ -127,28 +134,6 @@ func (s *Service) load() {
 		s.configs[kind] = config
 	}
 	s.mu.Unlock()
-}
-
-func (s *Service) persistConfigs() {
-	if s.db == nil {
-		return
-	}
-
-	s.mu.RLock()
-	raw, err := json.Marshal(s.configs)
-	s.mu.RUnlock()
-
-	if err != nil {
-		return
-	}
-
-	_, _ = s.db.ExecContext(
-		context.Background(),
-		`INSERT INTO app_setting (key, value) VALUES ($1, $2)
-		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-		s.scopedKey(configsKey),
-		string(raw),
-	)
 }
 
 func (s *Service) persist() {
@@ -199,14 +184,32 @@ func (s *Service) GetConfig(kind string) map[string]any {
 	return result
 }
 
-func (s *Service) SetConfig(kind string, config map[string]any) map[string]any {
+func (s *Service) SetConfig(kind string, config map[string]any) (map[string]any, error) {
+	s.configWrite.Lock()
+	defer s.configWrite.Unlock()
+
+	s.mu.RLock()
+	next := maps.Clone(s.configs)
+	s.mu.RUnlock()
+	next[kind] = maps.Clone(config)
+
+	if s.db != nil {
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.db.ExecContext(context.Background(),
+			`INSERT INTO app_setting (key, value) VALUES ($1, $2)
+			 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+			s.scopedKey(configsKey), string(raw)); err != nil {
+			return nil, err
+		}
+	}
+
 	s.mu.Lock()
-	s.configs[kind] = config
+	s.configs = next
 	s.mu.Unlock()
-
-	s.persistConfigs()
-
-	return s.GetConfig(kind)
+	return s.GetConfig(kind), nil
 }
 
 type Deps interface {
@@ -260,7 +263,12 @@ func RegisterRoutes(srv Deps, resolve func(http.ResponseWriter, *http.Request) *
 			return
 		}
 
-		writeJSON(response, http.StatusOK, map[string]any{"config": service.SetConfig(kind, config)})
+		saved, err := service.SetConfig(kind, config)
+		if err != nil {
+			writeJSON(response, http.StatusInternalServerError, map[string]string{"error": "Could not persist widget settings"})
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"config": saved})
 	})
 
 	serve("/rgg-sync/widgets/{kind}", func(service *Service, response http.ResponseWriter, request *http.Request) {

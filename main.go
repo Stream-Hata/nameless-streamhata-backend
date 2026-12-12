@@ -1440,7 +1440,9 @@ func (a commandActioner) Perform(ctx context.Context, action, value string, mess
 		if a.widgets != nil && len(parts) == 2 {
 			var config map[string]any
 			if err := json.Unmarshal([]byte(parts[1]), &config); err == nil {
-				a.widgets.SetConfig(strings.TrimSpace(parts[0]), config)
+				if _, err := a.widgets.SetConfig(strings.TrimSpace(parts[0]), config); err != nil {
+					return "", err, true
+				}
 			}
 		}
 
