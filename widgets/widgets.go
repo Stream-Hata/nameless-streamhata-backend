@@ -28,6 +28,7 @@ var defaultWidgets = map[string]bool{
 	"nowplaying": false,
 	"streaks":    true,
 	"dice":       false,
+	"chat-dwellers": false,
 }
 
 type Service struct {

@@ -117,7 +117,7 @@ func (chats *channelChats) registerEngagementRoutes(srv server.Server) {
 	analytics.RegisterRoutes(srv, channelRoute(chats, func(c *connectedChat) *analytics.Service { return c.analytics }))
 	stream.RegisterRoutes(srv, channelRoute(chats, func(c *connectedChat) *stream.Service { return c.stream }))
 	chatjury.RegisterRoutes(srv, channelRoute(chats, func(c *connectedChat) *chatjury.Service { return c.jury }))
-	viewer.RegisterRoutes(srv, channelRoute(chats, func(c *connectedChat) *viewer.Runtime { return c.viewers }))
+	viewer.RegisterRoutes(srv, channelReadRoute(chats, func(c *connectedChat) *viewer.Runtime { return c.viewers }))
 	alerts.RegisterRoutes(srv, channelRoute(chats, func(c *connectedChat) *alerts.Service { return c.alerts }))
 	widgets.RegisterRoutes(srv, channelReadRoute(chats, func(c *connectedChat) *widgets.Service { return c.widgets }))
 	welcome.RegisterRoutes(srv, channelRoute(chats, func(c *connectedChat) *welcome.Service { return c.welcome }))
