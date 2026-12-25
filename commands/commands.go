@@ -93,16 +93,17 @@ type Service struct {
 	commands  map[string]*Command
 	cooldowns map[string]time.Time
 
-	writer    chat.Writer
-	actioner  Actioner
-	variables VariableResolver
-	custom    map[string]Variable
-	actions   map[string]string
-	replies   map[string]string
-	limits    map[string]string
-	db        *sql.DB
-	channelID string
-	now       func() time.Time
+	writer        chat.Writer
+	actioner      Actioner
+	variables     VariableResolver
+	custom        map[string]Variable
+	actions       map[string]string
+	replies       map[string]string
+	limits        map[string]string
+	db            *sql.DB
+	channelID     string
+	currencyRates *currencyRates
+	now           func() time.Time
 }
 
 func (s *Service) SetVariableResolver(resolver VariableResolver) {
@@ -125,16 +126,17 @@ func New(writer chat.Writer, db *sql.DB) *Service {
 
 func NewForChannel(writer chat.Writer, db *sql.DB, channelID string) *Service {
 	service := &Service{
-		commands:  make(map[string]*Command),
-		cooldowns: make(map[string]time.Time),
-		custom:    make(map[string]Variable),
-		actions:   make(map[string]string),
-		replies:   make(map[string]string),
-		limits:    make(map[string]string),
-		writer:    writer,
-		db:        db,
-		channelID: channelID,
-		now:       time.Now,
+		commands:      make(map[string]*Command),
+		cooldowns:     make(map[string]time.Time),
+		custom:        make(map[string]Variable),
+		actions:       make(map[string]string),
+		replies:       make(map[string]string),
+		limits:        make(map[string]string),
+		writer:        writer,
+		db:            db,
+		channelID:     channelID,
+		currencyRates: newCurrencyRates(),
+		now:           time.Now,
 	}
 
 	service.load()
@@ -372,18 +374,12 @@ func (s *Service) HandleMessage(message twitch.TwitchChatMessage) {
 	text := strings.TrimSpace(message.Text)
 
 	if !strings.HasPrefix(text, "!") {
+		if result, ok := s.convertChatCurrency(text); ok && s.writer != nil {
+			s.replyToCalculator(message, result)
+			return
+		}
 		if result, ok := calculateChatExpression(text); ok && s.writer != nil {
-			s.mu.Lock()
-			key := "__calculator:" + message.Author.ID
-			now := s.now()
-			cooling := now.Before(s.cooldowns[key])
-			if !cooling {
-				s.cooldowns[key] = now.Add(3 * time.Second)
-			}
-			s.mu.Unlock()
-			if !cooling {
-				_ = s.writer.Say("@" + message.Author.Login + ", " + result)
-			}
+			s.replyToCalculator(message, result)
 		}
 		return
 	}
@@ -436,6 +432,20 @@ func (s *Service) HandleMessage(message twitch.TwitchChatMessage) {
 	go s.persist(snapshot)
 
 	s.execute(snapshot, message, s.expandDepth(response, message, 0, snapshot.Counter), 0)
+}
+
+func (s *Service) replyToCalculator(message twitch.TwitchChatMessage, result string) {
+	s.mu.Lock()
+	key := "__calculator:" + message.Author.ID
+	now := s.now()
+	cooling := now.Before(s.cooldowns[key])
+	if !cooling {
+		s.cooldowns[key] = now.Add(3 * time.Second)
+	}
+	s.mu.Unlock()
+	if !cooling {
+		_ = s.writer.Say("@" + message.Author.Login + ", " + result)
+	}
 }
 
 func (s *Service) Run(id string, message twitch.TwitchChatMessage) bool {
