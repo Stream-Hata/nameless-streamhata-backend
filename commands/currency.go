@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/html/charset"
 )
 
 const cbrDailyRatesURL = "https://www.cbr.ru/scripts/XML_daily.asp"
@@ -29,13 +31,13 @@ var currencyAliases = map[string]string{
 	"тенге": "KZT", "гривна": "UAH", "гривны": "UAH", "гривен": "UAH", "гривну": "UAH",
 	"злотый": "PLN", "злотых": "PLN", "злотые": "PLN", "лира": "TRY", "лиры": "TRY", "лир": "TRY",
 	"рупия": "INR", "рупии": "INR", "рупий": "IDR", "франк": "CHF", "франка": "CHF", "франков": "CHF",
-	"бакеские": "USD", "баковичи": "USD", "евры": "EUR", "еврики": "EUR", "еврочки": "EUR", "зелень": "USD", "зелёные": "USD",
+	"бакеские": "USD", "баковичи": "USD", "бакинские": "USD", "бакинских": "USD", "бакинский манат": "AZN", "бакинских манатов": "AZN", "евры": "EUR", "еврики": "EUR", "еврочки": "EUR", "зелень": "USD", "зелёные": "USD",
 	"рубль": "RUB", "рубля": "RUB", "рублей": "RUB", "рубли": "RUB",
 }
 
 var currencyPrefixes = []struct{ prefix, code string }{
 	{"американ", "USD"}, {"сша", "USD"}, {"канад", "CAD"}, {"австрал", "AUD"}, {"гонконг", "HKD"}, {"сингапур", "SGD"}, {"новозеланд", "NZD"},
-	{"евр", "EUR"}, {"еврик", "EUR"}, {"бакс", "USD"}, {"бакес", "USD"}, {"баков", "USD"}, {"баксик", "USD"}, {"доллар", "USD"}, {"buck", "USD"}, {"dollar", "USD"}, {"greenback", "USD"}, {"зел", "USD"},
+	{"евр", "EUR"}, {"еврик", "EUR"}, {"бакс", "USD"}, {"бакес", "USD"}, {"баков", "USD"}, {"бакин", "USD"}, {"баксик", "USD"}, {"доллар", "USD"}, {"buck", "USD"}, {"dollar", "USD"}, {"greenback", "USD"}, {"зел", "USD"},
 	{"англий", "GBP"}, {"британ", "GBP"}, {"фунт", "GBP"}, {"pound", "GBP"}, {"квид", "GBP"}, {"quid", "GBP"}, {"юан", "CNY"}, {"китайск", "CNY"}, {"yuan", "CNY"}, {"rmb", "CNY"},
 	{"япон", "JPY"}, {"иен", "JPY"}, {"йен", "JPY"}, {"yen", "JPY"}, {"австралий", "AUD"}, {"канад", "CAD"}, {"гонконг", "HKD"}, {"сингапур", "SGD"}, {"новозеланд", "NZD"},
 	{"азербайджан", "AZN"}, {"алжир", "DZD"}, {"армян", "AMD"}, {"тайск", "THB"}, {"бат", "THB"}, {"бахрейн", "BHD"}, {"белорус", "BYN"}, {"болив", "BOB"}, {"бразиль", "BRL"}, {"корей", "KRW"},
@@ -166,7 +168,9 @@ func (rates *currencyRates) get() (map[string]float64, error) {
 	}
 
 	var payload cbrDailyRates
-	if err := xml.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload); err != nil {
+	decoder := xml.NewDecoder(io.LimitReader(response.Body, 1<<20))
+	decoder.CharsetReader = charset.NewReaderLabel
+	if err := decoder.Decode(&payload); err != nil {
 		return nil, err
 	}
 	values := map[string]float64{"RUB": 1}

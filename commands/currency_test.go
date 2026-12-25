@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 func TestConvertChatCurrencyToRubles(t *testing.T) {
@@ -23,6 +25,7 @@ func TestConvertChatCurrencyToRubles(t *testing.T) {
 		{input: "300 долларов", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
 		{input: "300 бакеские", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
 		{input: "300 баковичи", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
+		{input: "3000 бакинских", expected: "3000 USD ≈ 270000 RUB (курс ЦБ РФ)"},
 		{input: "300 евры", expected: "300 EUR ≈ 30000 RUB (курс ЦБ РФ)"},
 		{input: "300 редкая денежка", expected: "300 XYZ ≈ 15000 RUB (курс ЦБ РФ)"},
 	} {
@@ -63,12 +66,32 @@ func TestCurrencyCodeRecognizesCBRCurrencyNamesAndInflections(t *testing.T) {
 		"Сингапурский доллар": "SGD", "Сомов": "KGS", "Сомони": "TJS", "Так": "BDT", "Тенге": "KZT",
 		"Тугриков": "MNT", "Турецких лир": "TRY", "Узбекских сумов": "UZS", "Форинтов": "HUF", "Фунт стерлингов": "GBP",
 		"Чешских крон": "CZK", "Шведских крон": "SEK", "Швейцарский франк": "CHF", "Эфиопских быров": "ETB", "Юань": "CNY",
-		"Бакеские": "USD", "Баковичи": "USD", "Баксов": "USD",
+		"Бакеские": "USD", "Баковичи": "USD", "Бакинских": "USD", "Баксов": "USD",
 	}
 	for name, expected := range cases {
 		actual, ok := currencyCode(name)
 		if !ok || actual != expected {
 			t.Errorf("%q: got (%q, %v), want %q", name, actual, ok, expected)
 		}
+	}
+}
+
+func TestCurrencyRatesDecodeWindows1251CBRResponse(t *testing.T) {
+	body, err := charmap.Windows1251.NewEncoder().Bytes([]byte(`<?xml version="1.0" encoding="windows-1251"?><ValCurs><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Name>Доллар США</Name><Value>90,00</Value></Valute></ValCurs>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "text/xml; charset=windows-1251")
+		_, _ = writer.Write(body)
+	}))
+	defer server.Close()
+
+	service := New(nil, nil)
+	service.currencyRates.endpoint = server.URL
+	service.currencyRates.client = server.Client()
+	actual, ok := service.convertChatCurrency("3000 бакинских")
+	if !ok || actual != "3000 USD ≈ 270000 RUB (курс ЦБ РФ)" {
+		t.Fatalf("got (%q, %v)", actual, ok)
 	}
 }
