@@ -372,6 +372,19 @@ func (s *Service) HandleMessage(message twitch.TwitchChatMessage) {
 	text := strings.TrimSpace(message.Text)
 
 	if !strings.HasPrefix(text, "!") {
+		if result, ok := calculateChatExpression(text); ok && s.writer != nil {
+			s.mu.Lock()
+			key := "__calculator:" + message.Author.ID
+			now := s.now()
+			cooling := now.Before(s.cooldowns[key])
+			if !cooling {
+				s.cooldowns[key] = now.Add(3 * time.Second)
+			}
+			s.mu.Unlock()
+			if !cooling {
+				_ = s.writer.Say("@" + message.Author.Login + ", " + result)
+			}
+		}
 		return
 	}
 
