@@ -16,10 +16,15 @@ func TestConvertChatCurrencyToRubles(t *testing.T) {
 	service := New(nil, nil)
 	service.currencyRates.endpoint = server.URL
 	service.currencyRates.client = server.Client()
-	for _, input := range []string{"200 usd", "200 USD"} {
-		actual, ok := service.convertChatCurrency(input)
-		if !ok || actual != "200 USD ≈ 18000 RUB (курс ЦБ РФ)" {
-			t.Fatalf("%q: got (%q, %v)", input, actual, ok)
+	for _, test := range []struct{ input, expected string }{
+		{input: "200 usd", expected: "200 USD ≈ 18000 RUB (курс ЦБ РФ)"},
+		{input: "200 USD", expected: "200 USD ≈ 18000 RUB (курс ЦБ РФ)"},
+		{input: "300 баксов", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
+		{input: "300 долларов", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
+	} {
+		actual, ok := service.convertChatCurrency(test.input)
+		if !ok || actual != test.expected {
+			t.Fatalf("%q: got (%q, %v), want %q", test.input, actual, ok, test.expected)
 		}
 	}
 }
@@ -34,8 +39,8 @@ func TestHandleMessageRepliesToCurrencyAmount(t *testing.T) {
 	service := New(writer, nil)
 	service.currencyRates.endpoint = server.URL
 	service.currencyRates.client = server.Client()
-	service.HandleMessage(message("1", "viewer", "200 usd"))
-	if len(writer.messages) != 1 || writer.messages[0] != "@viewer, 200 USD ≈ 18000 RUB (курс ЦБ РФ)" {
+	service.HandleMessage(message("1", "viewer", "300 баксов"))
+	if len(writer.messages) != 1 || writer.messages[0] != "@viewer, 300 USD ≈ 27000 RUB (курс ЦБ РФ)" {
 		t.Fatalf("unexpected currency reply: %v", writer.messages)
 	}
 }

@@ -16,7 +16,38 @@ import (
 
 const cbrDailyRatesURL = "https://www.cbr.ru/scripts/XML_daily.asp"
 
-var currencyMessagePattern = regexp.MustCompile(`(?i)^\s*([0-9]+(?:[.,][0-9]+)?)\s*([a-z]{3})\s*$`)
+var currencyMessagePattern = regexp.MustCompile(`(?i)^\s*([0-9]+(?:[.,][0-9]+)?)\s+(.+?)\s*$`)
+
+var currencyAliases = map[string]string{
+	"бакс": "USD", "бакса": "USD", "баксов": "USD", "баксы": "USD", "баксик": "USD", "баксика": "USD", "баксиков": "USD",
+	"доллар": "USD", "доллара": "USD", "долларов": "USD", "доллары": "USD", "доллар сша": "USD", "долларов сша": "USD", "американский доллар": "USD", "американских долларов": "USD",
+	"канадский доллар": "CAD", "канадских долларов": "CAD", "австралийский доллар": "AUD", "австралийских долларов": "AUD", "гонконгский доллар": "HKD", "гонконгских долларов": "HKD", "сингапурский доллар": "SGD", "сингапурских долларов": "SGD",
+	"евро": "EUR", "евра": "EUR",
+	"фунт": "GBP", "фунта": "GBP", "фунтов": "GBP", "фунты": "GBP", "фунт стерлингов": "GBP", "фунтов стерлингов": "GBP",
+	"юань": "CNY", "юаня": "CNY", "юаней": "CNY", "юани": "CNY",
+	"иена": "JPY", "иены": "JPY", "иен": "JPY", "йена": "JPY", "йены": "JPY", "йен": "JPY",
+	"тенге": "KZT", "гривна": "UAH", "гривны": "UAH", "гривен": "UAH", "гривну": "UAH",
+	"злотый": "PLN", "злотых": "PLN", "злотые": "PLN", "лира": "TRY", "лиры": "TRY", "лир": "TRY",
+	"рупия": "INR", "рупии": "INR", "рупий": "INR", "франк": "CHF", "франка": "CHF", "франков": "CHF",
+	"рубль": "RUB", "рубля": "RUB", "рублей": "RUB", "рубли": "RUB",
+}
+
+func currencyCode(value string) (string, bool) {
+	name := strings.ToLower(strings.TrimSpace(value))
+	if code, exists := currencyAliases[name]; exists {
+		return code, true
+	}
+	code := strings.ToUpper(name)
+	if len(code) != 3 {
+		return "", false
+	}
+	for _, char := range code {
+		if char < 'A' || char > 'Z' {
+			return "", false
+		}
+	}
+	return code, true
+}
 
 type cbrDailyRates struct {
 	Currencies []struct {
@@ -50,7 +81,10 @@ func (s *Service) convertChatCurrency(text string) (string, bool) {
 	if err != nil || math.IsInf(amount, 0) || math.IsNaN(amount) {
 		return "", false
 	}
-	code := strings.ToUpper(match[2])
+	code, ok := currencyCode(match[2])
+	if !ok {
+		return "", false
+	}
 	converted, err := s.currencyRates.toRubles(amount, code)
 	if err != nil {
 		return "", false
