@@ -14,6 +14,8 @@ func TestCalculateChatExpression(t *testing.T) {
 		"25 |> sqrt":          "5",
 		"sqrt <| 25":          "5",
 		"25 |> sqrt |> round": "5",
+		"2 <<< 3 <| double":   "32",
+		"double <| 2 <<< 3":   "32",
 		"clamp(12, 0, 10)":    "10",
 	}
 	for expression, expected := range cases {
@@ -27,7 +29,7 @@ func TestCalculateChatExpression(t *testing.T) {
 }
 
 func TestCalculateChatExpressionRejectsInvalidInput(t *testing.T) {
-	for _, expression := range []string{"hello everyone", "42", "1.5 & 1", "1 << 2.5", "sqrt(-1)", "1 / 0", "25 |> missing", "", "(1 + 2"} {
+	for _, expression := range []string{"hello everyone", "42", "1.5 & 1", "1 << 2.5", "sqrt(-1)", "1 / 0", "25 |> missing", "2 <<< 2 <| 2 * 2", "", "(1 + 2"} {
 		if actual, ok := calculateChatExpression(expression); ok {
 			t.Errorf("%q unexpectedly evaluated to %q", expression, actual)
 		}

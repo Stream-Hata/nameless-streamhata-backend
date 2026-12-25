@@ -203,11 +203,15 @@ func calcApply(operator string, left, right calcValue) (calcValue, bool) {
 		return calcValue{n: result}, ok
 	}
 	if operator == "<|" {
-		if left.fn == "" || right.fn != "" {
-			return calcValue{}, false
+		if left.fn != "" && right.fn == "" {
+			result, ok := calcCall(left.fn, []float64{right.n})
+			return calcValue{n: result}, ok
 		}
-		result, ok := calcCall(left.fn, []float64{right.n})
-		return calcValue{n: result}, ok
+		if left.fn == "" && right.fn != "" {
+			result, ok := calcCall(right.fn, []float64{left.n})
+			return calcValue{n: result}, ok
+		}
+		return calcValue{}, false
 	}
 	if left.fn != "" || right.fn != "" {
 		return calcValue{}, false
@@ -274,6 +278,8 @@ func calcCall(name string, args []float64) (float64, bool) {
 		switch name {
 		case "abs":
 			return math.Abs(value), true
+		case "double":
+			return value * 2, true
 		case "sqrt":
 			if value < 0 {
 				return 0, false
