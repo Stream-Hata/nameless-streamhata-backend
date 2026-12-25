@@ -9,7 +9,7 @@ import (
 func TestConvertChatCurrencyToRubles(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/xml")
-		_, _ = writer.Write([]byte(`<ValCurs Date="01.01.2026"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>90,00</Value></Valute><Valute><CharCode>EUR</CharCode><Nominal>1</Nominal><Value>100,00</Value></Valute></ValCurs>`))
+		_, _ = writer.Write([]byte(`<ValCurs Date="01.01.2026"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>90,00</Value></Valute><Valute><CharCode>EUR</CharCode><Nominal>1</Nominal><Value>100,00</Value></Valute><Valute><CharCode>XYZ</CharCode><Nominal>1</Nominal><Value>50,00</Value><Name>Редкая денежка</Name></Valute></ValCurs>`))
 	}))
 	defer server.Close()
 
@@ -21,6 +21,10 @@ func TestConvertChatCurrencyToRubles(t *testing.T) {
 		{input: "200 USD", expected: "200 USD ≈ 18000 RUB (курс ЦБ РФ)"},
 		{input: "300 баксов", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
 		{input: "300 долларов", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
+		{input: "300 бакеские", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
+		{input: "300 баковичи", expected: "300 USD ≈ 27000 RUB (курс ЦБ РФ)"},
+		{input: "300 евры", expected: "300 EUR ≈ 30000 RUB (курс ЦБ РФ)"},
+		{input: "300 редкая денежка", expected: "300 XYZ ≈ 15000 RUB (курс ЦБ РФ)"},
 	} {
 		actual, ok := service.convertChatCurrency(test.input)
 		if !ok || actual != test.expected {
@@ -42,5 +46,29 @@ func TestHandleMessageRepliesToCurrencyAmount(t *testing.T) {
 	service.HandleMessage(message("1", "viewer", "300 баксов"))
 	if len(writer.messages) != 1 || writer.messages[0] != "@viewer, 300 USD ≈ 27000 RUB (курс ЦБ РФ)" {
 		t.Fatalf("unexpected currency reply: %v", writer.messages)
+	}
+}
+
+func TestCurrencyCodeRecognizesCBRCurrencyNamesAndInflections(t *testing.T) {
+	cases := map[string]string{
+		"Австралийский доллар": "AUD", "Азербайджанский манат": "AZN", "Алжирских динаров": "DZD",
+		"Армянских драмов": "AMD", "Батов": "THB", "Бахрейнский динар": "BHD", "Белорусский рубль": "BYN",
+		"Боливиано": "BOB", "Бразильский реал": "BRL", "Вон": "KRW", "Гонконгский доллар": "HKD",
+		"Гривен": "UAH", "Датская крона": "DKK", "Дирхам ОАЭ": "AED", "Доллар США": "USD", "Донгов": "VND",
+		"Евры": "EUR", "Египетских фунтов": "EGP", "Злотый": "PLN", "Иен": "JPY", "Индийских рупий": "INR",
+		"Иранских риалов": "IRR", "Канадский доллар": "CAD", "Катарский риал": "QAR", "Кубинских песо": "CUP",
+		"Кьятов": "MMK", "Лари": "GEL", "Молдавских леев": "MDL", "Найр": "NGN", "Новозеландский доллар": "NZD",
+		"Новый туркменский манат": "TMT", "Норвежских крон": "NOK", "Оманский риал": "OMR", "Румынский лей": "RON",
+		"Рупий": "IDR", "Рэндов": "ZAR", "Саудовский риял": "SAR", "СДР": "XDR", "Сербских динаров": "RSD",
+		"Сингапурский доллар": "SGD", "Сомов": "KGS", "Сомони": "TJS", "Так": "BDT", "Тенге": "KZT",
+		"Тугриков": "MNT", "Турецких лир": "TRY", "Узбекских сумов": "UZS", "Форинтов": "HUF", "Фунт стерлингов": "GBP",
+		"Чешских крон": "CZK", "Шведских крон": "SEK", "Швейцарский франк": "CHF", "Эфиопских быров": "ETB", "Юань": "CNY",
+		"Бакеские": "USD", "Баковичи": "USD", "Баксов": "USD",
+	}
+	for name, expected := range cases {
+		actual, ok := currencyCode(name)
+		if !ok || actual != expected {
+			t.Errorf("%q: got (%q, %v), want %q", name, actual, ok, expected)
+		}
 	}
 }

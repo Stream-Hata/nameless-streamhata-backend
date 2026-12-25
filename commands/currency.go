@@ -28,25 +28,55 @@ var currencyAliases = map[string]string{
 	"иена": "JPY", "иены": "JPY", "иен": "JPY", "йена": "JPY", "йены": "JPY", "йен": "JPY",
 	"тенге": "KZT", "гривна": "UAH", "гривны": "UAH", "гривен": "UAH", "гривну": "UAH",
 	"злотый": "PLN", "злотых": "PLN", "злотые": "PLN", "лира": "TRY", "лиры": "TRY", "лир": "TRY",
-	"рупия": "INR", "рупии": "INR", "рупий": "INR", "франк": "CHF", "франка": "CHF", "франков": "CHF",
+	"рупия": "INR", "рупии": "INR", "рупий": "IDR", "франк": "CHF", "франка": "CHF", "франков": "CHF",
+	"бакеские": "USD", "баковичи": "USD", "евры": "EUR", "еврики": "EUR", "еврочки": "EUR", "зелень": "USD", "зелёные": "USD",
 	"рубль": "RUB", "рубля": "RUB", "рублей": "RUB", "рубли": "RUB",
 }
 
+var currencyPrefixes = []struct{ prefix, code string }{
+	{"американ", "USD"}, {"сша", "USD"}, {"канад", "CAD"}, {"австрал", "AUD"}, {"гонконг", "HKD"}, {"сингапур", "SGD"}, {"новозеланд", "NZD"},
+	{"евр", "EUR"}, {"еврик", "EUR"}, {"бакс", "USD"}, {"бакес", "USD"}, {"баков", "USD"}, {"баксик", "USD"}, {"доллар", "USD"}, {"buck", "USD"}, {"dollar", "USD"}, {"greenback", "USD"}, {"зел", "USD"},
+	{"англий", "GBP"}, {"британ", "GBP"}, {"фунт", "GBP"}, {"pound", "GBP"}, {"квид", "GBP"}, {"quid", "GBP"}, {"юан", "CNY"}, {"китайск", "CNY"}, {"yuan", "CNY"}, {"rmb", "CNY"},
+	{"япон", "JPY"}, {"иен", "JPY"}, {"йен", "JPY"}, {"yen", "JPY"}, {"австралий", "AUD"}, {"канад", "CAD"}, {"гонконг", "HKD"}, {"сингапур", "SGD"}, {"новозеланд", "NZD"},
+	{"азербайджан", "AZN"}, {"алжир", "DZD"}, {"армян", "AMD"}, {"тайск", "THB"}, {"бат", "THB"}, {"бахрейн", "BHD"}, {"белорус", "BYN"}, {"болив", "BOB"}, {"бразиль", "BRL"}, {"корей", "KRW"},
+	{"украин", "UAH"}, {"грив", "UAH"}, {"датск", "DKK"}, {"дирхам", "AED"}, {"оаэ", "AED"}, {"вьетнам", "VND"}, {"донг", "VND"}, {"египет", "EGP"}, {"злот", "PLN"},
+	{"индий", "INR"}, {"иран", "IRR"}, {"катар", "QAR"}, {"кубин", "CUP"}, {"кьят", "MMK"}, {"лари", "GEL"}, {"молдав", "MDL"}, {"найр", "NGN"}, {"туркмен", "TMT"},
+	{"норвеж", "NOK"}, {"оман", "OMR"}, {"румын", "RON"}, {"индонез", "IDR"}, {"ранд", "ZAR"}, {"рэнд", "ZAR"}, {"сауд", "SAR"}, {"сдр", "XDR"}, {"серб", "RSD"},
+	{"киргиз", "KGS"}, {"сомони", "TJS"}, {"сом", "KGS"}, {"таджик", "TJS"}, {"сомони", "TJS"}, {"бангладеш", "BDT"}, {"так", "BDT"}, {"казах", "KZT"}, {"тенге", "KZT"}, {"монгол", "MNT"}, {"тугрик", "MNT"},
+	{"турец", "TRY"}, {"лир", "TRY"}, {"узбек", "UZS"}, {"сум", "UZS"}, {"венгр", "HUF"}, {"форинт", "HUF"}, {"чеш", "CZK"}, {"швед", "SEK"}, {"швейцар", "CHF"}, {"франк", "CHF"},
+	{"эфиоп", "ETB"}, {"быр", "ETB"}, {"реал", "BRL"}, {"вон", "KRW"}, {"песо", "CUP"}, {"динар", "DZD"}, {"риал", "IRR"}, {"крон", "CZK"}, {"крона", "CZK"}, {"манат", "AZN"}, {"лей", "RON"}, {"руб", "RUB"},
+}
+
+func normalizeCurrencyName(value string) string {
+	return strings.Trim(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(value)), "ё", "е"), ".,!?;:")
+}
+
 func currencyCode(value string) (string, bool) {
-	name := strings.ToLower(strings.TrimSpace(value))
+	name := normalizeCurrencyName(value)
 	if code, exists := currencyAliases[name]; exists {
 		return code, true
 	}
 	code := strings.ToUpper(name)
-	if len(code) != 3 {
-		return "", false
-	}
-	for _, char := range code {
-		if char < 'A' || char > 'Z' {
-			return "", false
+	if len(code) == 3 {
+		valid := true
+		for _, char := range code {
+			if char < 'A' || char > 'Z' {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return code, true
 		}
 	}
-	return code, true
+	for _, word := range strings.Fields(name) {
+		for _, currency := range currencyPrefixes {
+			if strings.HasPrefix(word, currency.prefix) {
+				return currency.code, true
+			}
+		}
+	}
+	return "", false
 }
 
 type cbrDailyRates struct {
@@ -54,6 +84,7 @@ type cbrDailyRates struct {
 		Code    string `xml:"CharCode"`
 		Nominal int    `xml:"Nominal"`
 		Value   string `xml:"Value"`
+		Name    string `xml:"Name"`
 	} `xml:"Valute"`
 }
 
@@ -62,6 +93,7 @@ type currencyRates struct {
 	client   *http.Client
 	endpoint string
 	rates    map[string]float64
+	names    map[string]string
 	loadedAt time.Time
 }
 
@@ -83,7 +115,11 @@ func (s *Service) convertChatCurrency(text string) (string, bool) {
 	}
 	code, ok := currencyCode(match[2])
 	if !ok {
-		return "", false
+		var err error
+		code, err = s.currencyRates.codeForName(match[2])
+		if err != nil {
+			return "", false
+		}
 	}
 	converted, err := s.currencyRates.toRubles(amount, code)
 	if err != nil {
@@ -134,6 +170,7 @@ func (rates *currencyRates) get() (map[string]float64, error) {
 		return nil, err
 	}
 	values := map[string]float64{"RUB": 1}
+	names := make(map[string]string, len(payload.Currencies))
 	for _, currency := range payload.Currencies {
 		if currency.Code == "" || currency.Nominal <= 0 {
 			continue
@@ -142,14 +179,32 @@ func (rates *currencyRates) get() (map[string]float64, error) {
 		if err != nil || value <= 0 || math.IsInf(value, 0) || math.IsNaN(value) {
 			continue
 		}
-		values[strings.ToUpper(currency.Code)] = value / float64(currency.Nominal)
+		code := strings.ToUpper(currency.Code)
+		values[code] = value / float64(currency.Nominal)
+		if name := normalizeCurrencyName(currency.Name); name != "" {
+			names[name] = code
+		}
 	}
 	if len(values) == 1 {
 		return nil, fmt.Errorf("currency source did not return rates")
 	}
 	rates.rates = values
+	rates.names = names
 	rates.loadedAt = time.Now()
 	return rates.rates, nil
+}
+
+func (rates *currencyRates) codeForName(name string) (string, error) {
+	if _, err := rates.get(); err != nil {
+		return "", err
+	}
+	rates.mu.Lock()
+	defer rates.mu.Unlock()
+	code, ok := rates.names[normalizeCurrencyName(name)]
+	if !ok {
+		return "", fmt.Errorf("unknown currency name %q", name)
+	}
+	return code, nil
 }
 
 func formatMoney(value float64) string {
